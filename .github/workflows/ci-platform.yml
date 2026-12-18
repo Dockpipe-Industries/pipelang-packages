@@ -1,0 +1,98 @@
+name: PipeLang Packages SDK
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      architecture:
+        required: true
+        type: string
+      hosted-only:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: >-
+      ${{ !inputs.hosted-only && inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
+      github.repository == 'Dockpipe-Industries/pipelang-packages' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.ref_type == 'branch' && github.ref_protected &&
+      contains(fromJSON('["dev", "staging", "master"]'), github.ref_name) &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true')))) &&
+      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') ||
+      (inputs.runner == 'windows-11-arm' && 'windows-11-arm' ||
+      inputs.runner == 'windows-2022' && 'windows-2022' ||
+      inputs.runner == 'macos-26-intel' && 'macos-26-intel' ||
+      inputs.runner == 'macos-26' && 'macos-26' ||
+      inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify the installed SDK and check package sources
+        shell: bash
+        env:
+          REQUESTED_RUNNER: ${{ inputs.runner }}
+          EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
+        run: |
+          case "$REQUESTED_RUNNER:$RUNNER_OS:$RUNNER_ARCH" in
+            macos-26:macOS:ARM64) target=macos-arm64 ;;
+            macos-26-intel:macOS:X64) target=macos-x64 ;;
+            ubuntu-24.04:Linux:X64) target=linux-x64 ;;
+            ubuntu-24.04-arm:Linux:ARM64) target=linux-arm64 ;;
+            windows-11-arm:Windows:ARM64) target=windows-arm64 ;;
+            windows-2022:Windows:X64) target=windows-x64 ;;
+            *) echo "Unexpected runner for $REQUESTED_RUNNER" >&2; exit 1 ;;
+          esac
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
+          fi
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          base=https://github.com/Dockpipe-Industries/pipelang/releases/download/sdk-dev-d84947c3e500781827c352eceb6e58e07102c58c
+          release="$work/sdk-release.json"
+          verify() {
+            if command -v sha256sum >/dev/null; then
+              actual=$(sha256sum < "$1")
+            else
+              actual=$(shasum -a 256 < "$1")
+            fi
+            test "${actual%% *}" = "$2"
+          }
+
+          curl -fsSL --retry 3 "$base/sdk-release.json" -o "$release"
+          verify "$release" 1bd605453f0cca6276decb173265b6335fbbb0d7e69be77d6fbb2373bc37b0b0
+          field() {
+            jq -er --arg target "$target" --arg key "$1" '.sdk[$target][$key]' "$release" | tr -d '\r'
+          }
+          asset=$(field asset)
+          digest=$(field manifest_sha256)
+          curl -fsSL --retry 3 "$base/$asset" -o "$work/sdk.tar.gz"
+          verify "$work/sdk.tar.gz" "$(field sha256)"
+          tar -xzf "$work/sdk.tar.gz" -C "$work" sdk
+          sdk="$work/sdk"
+          manifest="$sdk/share/pipelang-model/sdk-manifest.json"
+          "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$digest"
+
+          git ls-files -z -- 'packages/*.pipe' > "$work/sources"
+          index=0
+          while IFS= read -r -d '' path; do
+            package=${path#packages/}
+            root="packages/${package%%/*}"
+            entry=${path#"$root/src/"}
+            if [[ "$path" == "$entry" ]]; then
+              continue
+            fi
+            index=$((index + 1))
+            "$sdk/bin/pipelang-sdk-tool" model-bindings \
+              --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
+              --model-compiler "$sdk/bin/pipelang-modelc" --project-root "$PWD/$root" \
+              --entry "$entry" --namespace packages --output-directory "$work/check-$index"
+          done < "$work/sources"
+          echo "Verified $target SDK and checked $index package source entries."

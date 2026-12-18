@@ -1,5 +1,6 @@
 name: Native PipeLang Packages
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       dockpipe_m6:
@@ -20,6 +21,54 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  languages:
+    uses: Dockpipe-Industries/.github/.github/workflows/source-languages.yml@2d019768fc58363dd0a719e69abd95fd6ab75f56
+    with:
+      allowed-languages: PipeLang, PipeView
+  source-policy:
+    name: PipeLang source policy
+    needs: languages
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the shared language check
+        env:
+          RESULT: ${{ needs.languages.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify package layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d packages
+          git ls-tree -rtz HEAD -- packages > "$RUNNER_TEMP/package-tree"
+          while IFS= read -r -d '' record; do
+            path=${record#*$'\t'}
+            case "${record%% *}" in
+              040000|100644|100755) ;;
+              *) echo 'Links and submodules are not package contents' >&2; exit 1 ;;
+            esac
+            case "/${path,,}/" in
+              */.pipelang/*|*/node_modules/*|*/vendor/*|*/go.mod/|*/go.sum/|*/pyproject.toml/)
+                echo 'Embedded dependency or cache' >&2
+                exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/package-tree"
+          git ls-tree -rtz --name-only HEAD -- packages | LC_ALL=C sort -zf | uniq -izd > "$RUNNER_TEMP/collisions"
+          test ! -s "$RUNNER_TEMP/collisions"
+          shopt -s dotglob
+          for package in packages/*; do
+            if [[ "$package" == packages/README.md ]]; then
+              continue
+            fi
+            test -f "$package/README.md"
+            test -d "$package/src"
+            test -d "$package/tests"
+            jq -e 'type == "object"' "$package/pipelang.json" >/dev/null
+          done
   change-scope:
     name: Check native change scope
     if: >-
@@ -127,7 +176,7 @@ jobs:
       ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
-    uses: ./.github/workflows/ci-posix.yml
+    uses: ./.github/workflows/ci-platform.yml
     with:
       runner: ubuntu-24.04
       architecture: x86_64
@@ -152,7 +201,7 @@ jobs:
   linux-arm64:
     needs: change-scope
     if: *run-native
-    uses: ./.github/workflows/ci-posix.yml
+    uses: ./.github/workflows/ci-platform.yml
     with:
       runner: ubuntu-24.04-arm
       architecture: aarch64
@@ -161,7 +210,7 @@ jobs:
     if: ${{ !cancelled() && needs.linux-arm64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require native build, tests and packaging
+      - name: Require SDK qualification
         env:
           NATIVE_RESULT: ${{ needs.linux-arm64.result }}
         run: test "$NATIVE_RESULT" = success
@@ -171,7 +220,7 @@ jobs:
       ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
-    uses: Dockpipe-Industries/pipelang-packages/.github/workflows/ci-posix.yml@63bd018fc6aeb34e3f4c79c9d3f37ca0ee242471
+    uses: Dockpipe-Industries/pipelang-packages/.github/workflows/ci-platform.yml@63bd018fc6aeb34e3f4c79c9d3f37ca0ee242471
     with:
       runner: macos-26
       architecture: arm64
@@ -195,7 +244,7 @@ jobs:
       github.event.merge_group.base_ref == 'refs/heads/staging' ||
       github.event.merge_group.base_ref == 'refs/heads/master') &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
-    uses: ./.github/workflows/ci-posix.yml
+    uses: ./.github/workflows/ci-platform.yml
     with:
       runner: macos-26-intel
       architecture: x86_64
@@ -204,20 +253,24 @@ jobs:
     if: ${{ !cancelled() && needs.macos-x64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require native build, tests and packaging
+      - name: Require SDK qualification
         env:
           NATIVE_RESULT: ${{ needs.macos-x64.result }}
         run: test "$NATIVE_RESULT" = success
   windows-x64:
     needs: change-scope
     if: *run-native
-    uses: ./.github/workflows/ci-windows.yml
+    uses: ./.github/workflows/ci-platform.yml
+    with:
+      runner: windows-2022
+      architecture: x86_64
   windows-arm64:
     needs: change-scope
     if: *run-native
-    uses: ./.github/workflows/ci-windows.yml
+    uses: ./.github/workflows/ci-platform.yml
     with:
       runner: windows-11-arm
+      architecture: arm64
   test-windows:
     needs: [change-scope, windows-x64, windows-arm64]
     if: >-
