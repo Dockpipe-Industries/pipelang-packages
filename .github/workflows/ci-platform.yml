@@ -53,7 +53,12 @@ jobs:
             test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
           fi
           set -euo pipefail
-          work=$(mktemp -d)
+          temp="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            temp=$(cygpath -u "$temp")
+          fi
+          temp=$(cd "$temp" && pwd -P)
+          work=$(mktemp -d "$temp/pipelang.XXXXXXXX")
           trap 'rm -rf "$work"' EXIT
           base=https://github.com/Dockpipe-Industries/pipelang/releases/download/sdk-dev-d84947c3e500781827c352eceb6e58e07102c58c
           release="$work/sdk-release.json"
@@ -78,7 +83,11 @@ jobs:
           tar -xzf "$work/sdk.tar.gz" -C "$work" sdk
           sdk="$work/sdk"
           manifest="$sdk/share/pipelang-model/sdk-manifest.json"
-          "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$digest"
+          prefix="$sdk"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            prefix=$(cygpath -aw "$sdk")
+          fi
+          "$sdk/bin/pipelang-sdk-tool" verify --prefix "$prefix" --manifest "$manifest" --sha256 "$digest"
 
           git ls-files -z -- 'packages/*.pipe' > "$work/sources"
           index=0
