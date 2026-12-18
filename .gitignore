@@ -1,0 +1,10 @@
+/bin/
+*.test
+__pycache__/
+*.pyc
+.pipelang/
+.agents/
+.env
+.env.*
+*.key
+*.pem

@@ -1,0 +1,12 @@
+name: pipelang-packages-release
+description: Test and archive source for inspection without publishing.
+docker_preflight: false
+steps:
+  - id: release-1
+    kind: host
+    cwd: repo
+    cmd: ctest --test-dir bin/build -C Release --output-on-failure
+  - id: release-2
+    kind: host
+    cwd: repo
+    cmd: cmake -E tar cf bin/packages-source.tar --format=gnutar LICENSE README.md packages

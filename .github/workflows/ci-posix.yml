@@ -1,0 +1,44 @@
+name: PipeLang Packages POSIX
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      architecture:
+        required: true
+        type: string
+      hosted-only:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: >-
+      ${{ !inputs.hosted-only && inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
+      github.repository == 'Dockpipe-Industries/pipelang-packages' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.ref_type == 'branch' && github.ref_protected &&
+      contains(fromJSON('["dev", "staging", "master"]'), github.ref_name) &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true')))) &&
+      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') || (inputs.runner == 'macos-26' && 'macos-26' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check native architecture and bootstrap the pinned runner
+        env:
+          EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
+          scratch=$(mktemp -d "$RUNNER_TEMP/pipelang-packages.XXXXXXXX")
+          cmake -DOUTPUT_DIRECTORY="$scratch/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Build, validate, test and archive
+        run: |
+          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
+          "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml

@@ -1,0 +1,3 @@
+# Native builds pin upstream source and frozen fixture bytes exactly.
+# Preserve committed bytes on every host, including Windows checkouts.
+* -text
