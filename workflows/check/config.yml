@@ -1,8 +1,0 @@
-name: pipelang-packages-check
-description: Validate the checked-out package tree.
-docker_preflight: false
-steps:
-  - id: check-1
-    kind: host
-    cwd: repo
-    cmd: ctest --test-dir bin/build -C Release --output-on-failure -R package-layout

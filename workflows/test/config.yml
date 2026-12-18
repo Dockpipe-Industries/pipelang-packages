@@ -1,8 +1,0 @@
-name: pipelang-packages-test
-description: Exercise rejected layouts and dependency boundaries.
-docker_preflight: false
-steps:
-  - id: test-1
-    kind: host
-    cwd: repo
-    cmd: ctest --test-dir bin/build -C Release --output-on-failure -R boundary-regressions

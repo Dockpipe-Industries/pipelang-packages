@@ -1,27 +1,25 @@
 # Validation
 
-Use CMake 3.21.1 or newer and a native C++20 compiler. On a clean checkout,
-install the checksum-locked DockPipe CLI into a fresh directory outside the
-working tree. Set `DOCKPIPE_BIN` to its absolute executable path.
+CI calls the organization’s [source language policy](https://github.com/Dockpipe-Industries/.github/pull/28)
+with `PipeLang, PipeView`. It checks tracked filenames, including build files.
+Data, documentation and unknown extensions pass. The check cannot identify
+disguised source. Keep workflow steps limited to setup and validation.
 
-```sh
-cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-export DOCKPIPE_BIN="$RUNNER_TEMP/dockpipe/dockpipe"
-"$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
-"$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
-"$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
-"$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
-```
+The shared file check rejects compiled binaries, vendored dependency
+directories, archives (including ZIP containers) and Git blobs larger than
+10 MiB. It inspects names and file headers without extracting archives.
+Keep dependencies in manifests and lockfiles. The limit applies to the
+tracked pointer for Git LFS files.
 
-For local use set `RUNNER_TEMP` to a disposable directory first. On Windows use
-the locked `dockpipe.exe`. The native checker rejects linked entries, case
-collisions, embedded dependencies, caches and incomplete package layouts.
-It does not implement the language's manifest or signature verifier. Add
-installed SDK consumer tests with the first package. The source archive under
-`bin/` is for inspection only. No registry writes occur.
+Check each package against [the layout](../packages/README.md). CI checks
+for links, embedded dependencies, case collisions, missing files and invalid
+manifest JSON. It verifies the pinned SDK release, platform archive and
+installed manifest before checking entries under each package's `src/`.
+Use the same commands from [the platform job](../.github/workflows/ci-platform.yml)
+for local qualification. Add installed consumer tests with the first package.
+The manual source archive workflow runs qualification first. It never publishes.
 
-The CI matrix covers Linux x64 and ARM64, Windows x64 and ARM64 and macOS ARM64.
-Intel macOS runs for staging and master. M6 is restricted to the approved
-workflow revision and trusted events. Forks and dev push builds use hosted
-runners. The protected checks are `test`, `test-windows`, `CodeQL (C/C++)`
-and `CodeQL (Actions)`.
+Linux and Windows run on x64 and ARM64. macOS runs on ARM64 with Intel on
+staging and master. The M6 group accepts a pinned workflow revision for
+trusted events. Forks and dev pushes use hosted runners. Required checks are
+`test`, `test-windows`, `PipeLang source policy` and `CodeQL (Actions)`.
