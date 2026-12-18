@@ -22,20 +22,30 @@ permissions:
   contents: read
 jobs:
   languages:
-    uses: Dockpipe-Industries/.github/.github/workflows/source-languages.yml@2d019768fc58363dd0a719e69abd95fd6ab75f56
+    uses: Dockpipe-Industries/.github/.github/workflows/source-languages.yml@1d0da93c31f2e83bb373507a3f73e698a48fb607
     with:
       allowed-languages: PipeLang, PipeView
+  files:
+    uses: Dockpipe-Industries/.github/.github/workflows/repository-files.yml@1d0da93c31f2e83bb373507a3f73e698a48fb607
+    with:
+      block-binaries: true
+      block-vendored-dependencies: true
+      block-archives: true
+      max-file-bytes: 10485760
   source-policy:
     name: PipeLang source policy
-    needs: languages
+    needs: [languages, files]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require the shared language check
+      - name: Require both shared policies
         env:
-          RESULT: ${{ needs.languages.result }}
-        run: test "$RESULT" = success
+          LANGUAGES: ${{ needs.languages.result }}
+          FILES: ${{ needs.files.result }}
+        run: |
+          test "$LANGUAGES" = success
+          test "$FILES" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -52,7 +62,7 @@ jobs:
               *) echo 'Links and submodules are not package contents' >&2; exit 1 ;;
             esac
             case "/${path,,}/" in
-              */.pipelang/*|*/node_modules/*|*/vendor/*|*/go.mod/|*/go.sum/|*/pyproject.toml/)
+              */.pipelang/*|*/go.mod/|*/go.sum/|*/pyproject.toml/)
                 echo 'Embedded dependency or cache' >&2
                 exit 1 ;;
             esac
@@ -215,9 +225,9 @@ jobs:
           NATIVE_RESULT: ${{ needs.linux-arm64.result }}
         run: test "$NATIVE_RESULT" = success
   macos-arm64:
-    needs: change-scope
+    needs: [change-scope, source-policy]
     if: >-
-      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      ${{ !cancelled() && needs.source-policy.result == 'success' && (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     uses: Dockpipe-Industries/pipelang-packages/.github/workflows/ci-platform.yml@c77dfe19b4e021318d168ad1c01884c9c1cab04b
