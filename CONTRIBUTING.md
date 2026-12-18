@@ -11,7 +11,8 @@ landing branch. Maintainers promote through `staging` to `master`.
 Keep branches current with the base and resolve review conversations before
 merging. Deletion and force pushes are blocked on the three protected branches.
 
-Keep package changes small and document API compatibility, version impact and
+Use PipeLang for code and PipeView for views. Keep data and documentation in
+their natural formats. Keep package changes small and document API compatibility, version impact and
 any upgrade steps. Include examples and tests that run against an installed,
 checksum-pinned SDK with no adjacent checkouts. Prove a cold restore, a warm
 offline restore and rejection of tampered inputs for dependency changes.

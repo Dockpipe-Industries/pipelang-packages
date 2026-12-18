@@ -7,9 +7,11 @@ Use [the validation guide](docs/validation.md) for local and CI checks.
 
 This repository owns independently versioned official PipeLang libraries.
 Keep one package per directory in `packages/`, with its own manifest, source,
-documentation and tests. Keep native integration limited to platform contracts.
-Author library behavior and tests in PipeLang. Do not introduce Go or Python
-implementations, build dependencies, shadow publishers or fallback clients.
+documentation and tests.
+Write every implementation, tool and test in PipeLang. Use PipeView for views.
+Never add another language, a native build system, shadow publisher or fallback
+client. Data, documentation and CI configuration are welcome. The shared
+language check is a filename filter. Do not hide scripts in data or workflows.
 
 The compiler, standard library, package manager and SDK bootstrap belong to
 PipeLang. PipeServe.Client owns HTTP and TLS transport. Use a provider behind
