@@ -5,6 +5,12 @@ with `PipeLang, PipeView`. It checks tracked filenames, including build files.
 Data, documentation and unknown extensions pass. The check cannot identify
 disguised source. Keep workflow steps limited to setup and validation.
 
+The shared file check rejects compiled binaries, vendored dependency
+directories, archives (including ZIP containers) and Git blobs larger than
+10 MiB. It inspects names and file headers without extracting archives.
+Keep dependencies in manifests and lockfiles. The limit applies to the
+tracked pointer for Git LFS files.
+
 Check each package against [the layout](../packages/README.md). CI checks
 for links, embedded dependencies, case collisions, missing files and invalid
 manifest JSON. It verifies the pinned SDK release, platform archive and
