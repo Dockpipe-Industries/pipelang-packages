@@ -220,7 +220,7 @@ jobs:
       ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
-    uses: Dockpipe-Industries/pipelang-packages/.github/workflows/ci-platform.yml@ca0e9f7260e5a9a12372569c2d1e51a7aee97c2f
+    uses: Dockpipe-Industries/pipelang-packages/.github/workflows/ci-platform.yml@c77dfe19b4e021318d168ad1c01884c9c1cab04b
     with:
       runner: macos-26
       architecture: arm64
