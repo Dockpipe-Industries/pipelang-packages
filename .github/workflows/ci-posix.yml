@@ -23,7 +23,10 @@ jobs:
       contains(fromJSON('["dev", "staging", "master"]'), github.ref_name) &&
       (github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true')))) &&
-      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') || (inputs.runner == 'macos-26' && 'macos-26' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04') }}
+      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') ||
+      (inputs.runner == 'macos-26-intel' && 'macos-26-intel' ||
+      inputs.runner == 'macos-26' && 'macos-26' ||
+      inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -31,8 +34,13 @@ jobs:
           persist-credentials: false
       - name: Check native architecture and bootstrap the pinned runner
         env:
+          REQUESTED_RUNNER: ${{ inputs.runner }}
           EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
         run: |
+          case "$REQUESTED_RUNNER:$(uname -s)" in
+            macos-26:Darwin|macos-26-intel:Darwin|ubuntu-24.04:Linux|ubuntu-24.04-arm:Linux) ;;
+            *) echo "Unexpected runner OS for $REQUESTED_RUNNER" >&2; exit 1 ;;
+          esac
           test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
           scratch=$(mktemp -d "$RUNNER_TEMP/pipelang-packages.XXXXXXXX")
           cmake -DOUTPUT_DIRECTORY="$scratch/dockpipe" -P tooling/bootstrap-dockpipe.cmake
