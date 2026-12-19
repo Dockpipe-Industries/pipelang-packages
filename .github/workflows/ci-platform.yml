@@ -34,6 +34,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Check out the pinned PipeServe source libraries
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Dockpipe-Industries/pipeserve
+          ref: 276b15ae3c91567f3acdca3f696d0c8306cb36ed
+          path: .ci-inputs/pipeserve
+          persist-credentials: false
+          sparse-checkout: |
+            src/Client
+            native-client/src
       - name: Verify the installed SDK and check package sources
         shell: bash
         env:
@@ -60,7 +70,7 @@ jobs:
           temp=$(cd "$temp" && pwd -P)
           work=$(mktemp -d "$temp/pipelang.XXXXXXXX")
           trap 'rm -rf "$work"' EXIT
-          base=https://github.com/Dockpipe-Industries/pipelang/releases/download/sdk-dev-d84947c3e500781827c352eceb6e58e07102c58c
+          base=https://github.com/Dockpipe-Industries/pipelang/releases/download/sdk-dev-5312e1129f6581ad9981472d056e251a4d162e8f
           release="$work/sdk-release.json"
           verify() {
             if command -v sha256sum >/dev/null; then
@@ -72,7 +82,7 @@ jobs:
           }
 
           curl -fsSL --retry 3 "$base/sdk-release.json" -o "$release"
-          verify "$release" 1bd605453f0cca6276decb173265b6335fbbb0d7e69be77d6fbb2373bc37b0b0
+          verify "$release" 6f2445ee3b5540cd8bd425b0299d22578771f511c4a0545eb44ece1c30fafc20
           field() {
             jq -er --arg target "$target" --arg key "$1" '.sdk[$target][$key]' "$release" | tr -d '\r'
           }
@@ -89,6 +99,36 @@ jobs:
           fi
           "$sdk/bin/pipelang-sdk-tool" verify --prefix "$prefix" --manifest "$manifest" --sha256 "$digest"
 
+          compiler="$sdk/bin/pipelang-modelc"
+          inputs="$work/inputs"
+          mkdir -p "$inputs"
+          for library in src/Client native-client/src; do
+            destination="$inputs/$library"
+            mkdir -p "$destination/src"
+            git -C .ci-inputs/pipeserve archive "HEAD:$library" | tar -xf - -C "$destination/src"
+            mv "$destination/src/library.json" "$destination/"
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            compiler="$compiler.exe"
+            inputs=$(cygpath -am "$inputs")
+          fi
+          jq --arg digest "$digest" --arg inputs "$inputs" '
+            {
+              protocol: "pipelang.source-library-references.v1",
+              libraries: ([.sdk_imports.libraries[] | {sdk_library: ., sdk_manifest_sha256: $digest}] + [
+                {
+                  root: ($inputs + "/src/Client"),
+                  descriptor: "library.json",
+                  sha256: "1ca53feae5cd262e429c9542c56763de195ded4c90791013df5e60a6548b7c57"
+                },
+                {
+                  root: ($inputs + "/native-client/src"),
+                  descriptor: "library.json",
+                  sha256: "9cf7d9e87e6e096a1031432a8b74491843a45306dcd35ac20108ef62bd9194b1"
+                }
+              ])
+            }' packages/PipeLang.Storage.S3/pipelang.json > "$work/s3.json"
+
           git ls-files -z -- 'packages/*.pipe' > "$work/sources"
           index=0
           while IFS= read -r -d '' path; do
@@ -99,9 +139,44 @@ jobs:
               continue
             fi
             index=$((index + 1))
-            "$sdk/bin/pipelang-sdk-tool" model-bindings \
+            if [[ "$root" != packages/PipeLang.Storage.S3 ]]; then
+              "$sdk/bin/pipelang-sdk-tool" model-bindings \
+                --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
+                --model-compiler "$compiler" --project-root "$PWD/$root" \
+                --entry "$entry" --namespace packages --output-directory "$work/check-$index"
+              continue
+            fi
+
+            # Standalone applications have owned JSON codecs. Resolve every
+            # entry through the SDK and check each distinct module closure.
+            "$sdk/bin/pipelang-sdk-tool" project-info \
               --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
-              --model-compiler "$sdk/bin/pipelang-modelc" --project-root "$PWD/$root" \
-              --entry "$entry" --namespace packages --output-directory "$work/check-$index"
+              --source-libraries "$work/s3.json" --project-root "$PWD/$root" \
+              --entry "$entry" > "$work/info.json"
+            jq -e '.project | {entry, closure_sources, index, source_libraries}' \
+              "$work/info.json" > "$work/closure.json"
+            if cmp -s "$work/closure.json" "$work/checked.json"; then
+              continue
+            fi
+            jq -r --arg project "$PWD/$root/src" '
+              (.source_libraries | map({key:.name, value:((.root | gsub("\\\\"; "/")) + "/" + .source_root)}) | from_entries) as $roots |
+              .closure_sources as $paths | .index[] | select(.path as $p | $paths | index($p)) |
+              [.module, .path, .sha256,
+                (if (.path | startswith("project/")) then $project + "/" + (.path | ltrimstr("project/"))
+                 else $roots[.module] + "/" + (.path | split("/")[2:] | join("/")) end)] | @tsv
+            ' "$work/closure.json" | tr -d '\r' > "$work/files"
+            while IFS=$'\t' read -r module relative hash file; do
+              verify "$file" "$hash"
+              jq -cn --arg name "$module" --arg path "$relative" --rawfile source "$file" \
+                '{name:$name, path:$path, source:$source}'
+            done < "$work/files" > "$work/modules"
+            jq -se --slurpfile closure "$work/closure.json" '
+              select(length > 0 and length == ($closure[0].closure_sources | length)) |
+              {protocol:"pipelang.native-model-analysis.v1", entry:$closure[0].entry, modules:.}
+            ' "$work/modules" | "$compiler" > "$work/result.json"
+            jq -e 'if .ok == true and .diagnostics == [] then true else error(.diagnostics | tostring) end' \
+              "$work/result.json"
+            cp "$work/closure.json" "$work/checked.json"
           done < "$work/sources"
+          test "$index" -gt 0
           echo "Verified $target SDK and checked $index package source entries."
