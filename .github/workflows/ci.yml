@@ -49,6 +49,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Verify agent guidance routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          index=docs/agents/index.yaml
+          grep -Fq "($index)" AGENTS.md
+          yq -o=json '.' "$index" | jq -ser '
+            if length != 1 then error("Expected one index") else .[0] end
+            | select(.schema == 1 and (.routes | type == "array" and length > 0))
+            | select(all(.routes[];
+                (.task | test("^[a-z0-9-]+$")) and
+                (.read | type == "array" and length > 0) and
+                all(.read[]; test("^([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_.-]+[.]md$"))))
+            | select((.routes | length) == ([.routes[].task] | unique | length))
+            | .routes[].read[]
+          ' > "$RUNNER_TEMP/agent-paths"
+          while IFS= read -r path; do
+            git ls-files --error-unmatch -- "$path" >/dev/null
+            test -f "$path" && test -s "$path" && test ! -L "$path" || {
+              echo "Expected a nonempty guidance document at $path" >&2
+              exit 1
+            }
+          done < "$RUNNER_TEMP/agent-paths"
       - name: Verify package layout
         shell: bash
         run: |

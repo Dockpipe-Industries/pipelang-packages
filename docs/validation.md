@@ -23,3 +23,8 @@ Linux and Windows run on x64 and ARM64. macOS runs on ARM64 with Intel on
 staging and master. The M6 group accepts a pinned workflow revision for
 trusted events. Forks and dev pushes use hosted runners. Required checks are
 `test`, `test-windows`, `PipeLang source policy` and `CodeQL (Actions)`.
+
+The required source policy also checks the [agent index](agents/index.yaml).
+Use schema 1, unique task names and a nonempty list of tracked Markdown files
+per task. Paths start at the repository root. Keep AGENTS.md linked to the
+index. Reviewers still check the meaning and completeness of each route.

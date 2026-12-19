@@ -1,0 +1,8 @@
+schema: 1
+routes:
+  - task: package-authoring
+    read: [docs/agents/core/packages.md, packages/README.md, docs/validation.md]
+  - task: storage-and-publishing
+    read: [docs/agents/core/packages.md, docs/features/storage.md, docs/validation.md]
+  - task: workflows
+    read: [docs/agents/workflows/authoring.md, docs/validation.md, SECURITY.md]
