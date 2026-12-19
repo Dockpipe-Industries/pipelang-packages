@@ -105,7 +105,7 @@ jobs:
           for library in src/Client native-client/src; do
             destination="$inputs/$library"
             mkdir -p "$destination/src"
-            git -C .ci-inputs/pipeserve archive "HEAD:$library" | tar -xf - -C "$destination/src"
+            git -C .ci-inputs/pipeserve -c core.autocrlf=false archive "HEAD:$library" | tar -xf - -C "$destination/src"
             mv "$destination/src/library.json" "$destination/"
           done
           if [[ "$RUNNER_OS" == Windows ]]; then
