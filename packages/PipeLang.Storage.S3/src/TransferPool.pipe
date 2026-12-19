@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeLang.Processes;
+import PipeLang.Native;
+
+/// <summary>Join a bounded wave before admitting another. Preserve submission order for multipart completion.</summary>
+public Class TransferPool {
+    private List<int> handles = List<int>.Empty();
+    private string directory;
+    private int finished;
+
+    private Result<List<string>,string> Start(List<TransferJob> jobs, CancellationToken token) {
+        var executable = Native.Call("current_executable", NativePacket(0, ByteBuffer.Empty()), 32768, token);
+        if (executable.IsCancelled)
+            return Result<List<string>,string>.Cancelled("s3.cancelled");
+        if (executable.IsFailure)
+            return Result<List<string>,string>.Failure("s3.worker_executable");
+        string worker = executable.Value.bytes.DecodeUtf8();
+        // Nested multipart workers need a writable, private scratch directory.
+        // Keep the inherited environment empty even when the OS needs SystemRoot.
+        var root = Native.Call("system_root", NativePacket(0, ByteBuffer.Empty()), 4096, token);
+        if (root.IsCancelled)
+            return Result<List<string>,string>.Cancelled("s3.cancelled");
+        if (root.IsFailure)
+            return Result<List<string>,string>.Failure("s3.worker_environment");
+        string systemRoot = root.Value.bytes.DecodeUtf8();
+        string steps = "PIPELANG_APPLICATION_STEPS=33554432";
+        Array<string> environment = [steps, "TMPDIR=" + directory];
+        if (systemRoot != "")
+            environment = [steps, "SystemRoot=" + systemRoot, "TMP=" + directory, "TEMP=" + directory];
+        var tags = List<string>.Empty();
+        foreach (TransferJob job in jobs) {
+            var encoded = try TransferJobJsonCodec.EncodeOwned(job, 32768, false, token);
+            string path = directory + "/" + string.FromInt(handles.Count);
+            var child = Process.Start(worker, ["s3-worker", encoded.DecodeUtf8(), path],
+                directory, environment, 1024, token);
+            if (child.outcome == ManagedProcessOutcome.Cancelled)
+                return Result<List<string>,string>.Cancelled("s3.cancelled");
+            if (child.outcome != ManagedProcessOutcome.Started)
+                return Result<List<string>,string>.Failure("s3.worker_start");
+            handles.Add(child.handle);
+        }
+
+        foreach (int handle in handles) {
+            var done = Process.ReadReady(handle, 1024, 3600000, token);
+            if (done.outcome == ManagedProcessOutcome.Cancelled)
+                return Result<List<string>,string>.Cancelled("s3.cancelled");
+            if (done.outcome != ManagedProcessOutcome.Exited || done.cleanupError != 0)
+                return Result<List<string>,string>.Failure("s3.worker_failed");
+            finished = finished + 1;
+            // Join the rest of an admitted wave before returning. A failed
+            // object cannot erase a successful sibling's durable receipt.
+            if (done.exitCode != 0) {
+                tags.Add("");
+                continue;
+            }
+            var bytes = try File.ReadBytes(directory + "/" + string.FromInt(tags.Count), 1024, token);
+            tags.Add(bytes.DecodeUtf8());
+        }
+        return Result<List<string>,string>.Success(tags);
+    }
+
+    /// <summary>Use a private per-wave directory. Reap every started child on all exits.</summary>
+    public Result<List<string>,string> Run(List<TransferJob> jobs, CancellationToken token) {
+        if (jobs.Count < 1 || jobs.Count > 16 || handles.Count != 0)
+            return Result<List<string>,string>.Failure("s3.invalid_wave");
+        var created = Native.Call("temporary_directory", NativePacket(0, ByteBuffer.Empty()), 4096, token);
+        if (created.IsCancelled)
+            return Result<List<string>,string>.Cancelled("s3.cancelled");
+        if (created.IsFailure)
+            return Result<List<string>,string>.Failure("s3.worker_directory");
+        directory = created.Value.bytes.DecodeUtf8();
+        var result = RunWave(jobs, token);
+        var removed = Native.Call("release_directory", NativePacket(created.Value.scalar, ByteBuffer.Empty()),
+            0, CancellationToken.None);
+        if (!removed.IsSuccess)
+            return Result<List<string>,string>.Failure("s3.worker_cleanup");
+        return result;
+    }
+
+    private Result<List<string>,string> RunWave(List<TransferJob> jobs, CancellationToken token) {
+        bool clean = true;
+        try {
+            var result = Start(jobs, token);
+            return result;
+        } finally {
+            foreach (int handle in handles) {
+                int grace = 0;
+                if (finished == 0)
+                    grace = 5000;
+                else
+                    finished = finished - 1;
+                var stopped = Process.Stop(handle, grace, 5000);
+                if (stopped.outcome != ManagedProcessOutcome.Stopped || stopped.cleanupError != 0)
+                    clean = false;
+            }
+            if (!clean)
+                throw Error("s3.worker_cleanup");
+        }
+    }
+}

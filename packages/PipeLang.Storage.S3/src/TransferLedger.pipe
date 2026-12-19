@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeLang.Json;
+
+/// <summary>State scoped to one reviewed plan and one destination.</summary>
+public json(snake_case) Record TransferState {
+    public int Schema;
+    public string Identity;
+    public string Endpoint;
+    public string Bucket;
+    public string Phase;
+    public List<VerifiedObject> Objects;
+}
+
+/// <summary>Advance the receipt file atomically under an exclusive, invocation-scoped lease.</summary>
+public Class TransferLedger : IReceiptStore {
+    private ReceiptFile receiptFile;
+    private TransferState state;
+
+    public TransferLedger(string file, string digest, string endpoint, string bucket) {
+        receiptFile = new ReceiptFile(file);
+        state = TransferState(1, digest, endpoint, bucket, "planned", List<VerifiedObject>.Empty());
+    }
+
+    public Result<void,string> Open(CancellationToken token) {
+        try receiptFile.Open(token);
+        var loaded = Restore(token);
+        if (!loaded.IsSuccess)
+            try Close();
+        return loaded;
+    }
+
+    private Result<void,string> Restore(CancellationToken token) {
+        var bytes = try receiptFile.Read(token);
+        if (bytes.Length != 0) {
+            var limits = new JsonReadLimits { inputBytes = 1048576 };
+            var previous = try TransferStateJsonCodec.DecodeOwned(bytes, limits, true, token);
+            if (previous.Schema != 1 || previous.Identity != state.Identity ||
+                previous.Endpoint != state.Endpoint || previous.Bucket != state.Bucket)
+                return Result<void,string>.Failure("s3.state_mismatch");
+            state = previous;
+        }
+        return Result<void,string>.Success();
+    }
+
+    public Result<void,string> Close() {
+        return receiptFile.Close();
+    }
+
+    public string Phase() => state.Phase;
+
+    public List<VerifiedObject> Objects() => state.Objects;
+
+    private Result<void,string> Persist(CancellationToken token) {
+        var bytes = try TransferStateJsonCodec.EncodeOwned(state, 1048576, false, token);
+        return receiptFile.Replace(bytes, token);
+    }
+
+    public Result<void,string> Advance(string phase, CancellationToken token) {
+        state.Phase = phase;
+        return Persist(token);
+    }
+
+    public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
+        if (receipt.Origin != state.Endpoint || receipt.Bucket != state.Bucket)
+            return Result<void,string>.Failure("s3.receipt_mismatch");
+        foreach (VerifiedObject previous in state.Objects) {
+            if (previous.Key == receipt.Key) {
+                if (previous.ETag != receipt.ETag || previous.Sha256 != receipt.Sha256 || previous.Size != receipt.Size)
+                    return Result<void,string>.Failure("s3.generation_changed");
+                return Result<void,string>.Success();
+            }
+        }
+        state.Objects.Add(receipt);
+        return Persist(token);
+    }
+}

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeLang.Native;
+
+/// <summary>Own the exclusive lease and durable replacement independently of the caller's receipt schema.</summary>
+public Class ReceiptFile {
+    private string path;
+    private int lease;
+
+    public ReceiptFile(string file) {
+        path = file;
+    }
+
+    public Result<void,string> Open(CancellationToken token) {
+        if (lease != 0)
+            return Result<void,string>.Failure("s3.lease_already_held");
+        var handle = Native.Call("exclusive_lock", NativePacket(0, ByteBuffer.FromUtf8(path + ".lock")), 0, token);
+        if (handle.IsCancelled)
+            return Result<void,string>.Cancelled("s3.cancelled");
+        if (handle.IsFailure)
+            return Result<void,string>.Failure("s3.state_locked");
+        lease = handle.Value.scalar;
+        return Result<void,string>.Success();
+    }
+
+    public Result<ByteBuffer,string> Read(CancellationToken token) {
+        if (lease == 0)
+            return Result<ByteBuffer,string>.Failure("s3.lease_required");
+        var status = Native.Call("file_present", NativePacket(0, ByteBuffer.FromUtf8(path)), 0, token);
+        if (status.IsCancelled)
+            return Result<ByteBuffer,string>.Cancelled("s3.cancelled");
+        if (status.IsFailure)
+            return Result<ByteBuffer,string>.Failure("s3.state_unavailable");
+        if (status.Value.scalar == 0)
+            return Result<ByteBuffer,string>.Success(ByteBuffer.Empty());
+        var bytes = try File.ReadBytes(path, 1048576, token);
+        if (bytes.Length == 0)
+            return Result<ByteBuffer,string>.Failure("s3.empty_state");
+        return Result<ByteBuffer,string>.Success(bytes);
+    }
+
+    public Result<void,string> Close() {
+        var closed = Native.Call("release_lock", NativePacket(lease, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!closed.IsSuccess)
+            return Result<void,string>.Failure("s3.unlock_failed");
+        lease = 0;
+        return Result<void,string>.Success();
+    }
+
+    public Result<void,string> Replace(ByteBuffer bytes, CancellationToken token) {
+        if (lease == 0)
+            return Result<void,string>.Failure("s3.lease_required");
+        try File.WriteBytesAtomic(path, bytes, 1048576, token);
+        var synced = Native.Call("sync_replacement", NativePacket(0, ByteBuffer.FromUtf8(path)), 0, token);
+        if (synced.IsCancelled)
+            return Result<void,string>.Cancelled("s3.cancelled");
+        if (synced.IsFailure)
+            return Result<void,string>.Failure("s3.sync_failed");
+        return Result<void,string>.Success();
+    }
+}

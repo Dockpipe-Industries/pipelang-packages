@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+
+/// <summary>Conditional metadata replacement with a generation-bound readback.</summary>
+public Class ObjectCommit {
+    private SignedSession session;
+    private string origin;
+    private string bucket;
+
+    public ObjectCommit(SignedSession client, string endpoint, string name) {
+        session = client;
+        origin = endpoint;
+        bucket = name;
+    }
+
+    public Result<ClientResponse,string> Current(string key, bool content, CancellationToken token) {
+        var request = try S3Requests.Head(origin, bucket, key);
+        if (content)
+            request.method = "GET";
+        var response = try session.Send(request, token);
+        if (response.status != 404 && response.status != 200)
+            return Result<ClientResponse,string>.Failure("s3.read_failed");
+        return Result<ClientResponse,string>.Success(response);
+    }
+
+    public static Result<string,string> Generation(ClientResponse response) {
+        if (response.status == 404)
+            return Result<string,string>.Success("");
+        string tag = try BulkUpload.Field(response, "etag");
+        int size = string.Utf8Length(tag);
+        if (response.status != 200 || size < 3 || !ObjectPlan.Header(tag) ||
+            string.ByteAtOr(tag, 0, -1) != 34 || string.ByteAtOr(tag, size - 1, -1) != 34)
+            return Result<string,string>.Failure("s3.expected_generation");
+        return Result<string,string>.Success(tag);
+    }
+
+    /// <summary>An absent predecessor requires create-only. A stale generation fails closed.</summary>
+    public Result<void,string> Commit(ObjectSpec item, string previous, CancellationToken token) {
+        try session.CheckSource(item, token);
+        var request = try S3Requests.Head(origin, bucket, item.Key);
+        request.method = "PUT";
+        if (previous == "")
+            request.headers.Add(ClientHeader("if-none-match", ByteBuffer.FromUtf8("*")));
+        else
+            request.headers.Add(ClientHeader("if-match", ByteBuffer.FromUtf8(previous)));
+        request.headers.Add(ClientHeader("x-amz-meta-sha256", ByteBuffer.FromUtf8(item.Sha256)));
+        if (item.ContentType != "")
+            request.headers.Add(ClientHeader("content-type", ByteBuffer.FromUtf8(item.ContentType)));
+        if (item.CacheControl != "")
+            request.headers.Add(ClientHeader("cache-control", ByteBuffer.FromUtf8(item.CacheControl)));
+        var source = new FileBody(item.Source, 0, item.Size);
+        var sent = try session.Exchange(request, source, item.Size, item.Sha256, token);
+        if (sent.status != 200)
+            return Result<void,string>.Failure("s3.conditional_commit_failed");
+        var head = try Current(item.Key, false, token);
+        string tag = try Generation(head);
+        string digest = try BulkUpload.Field(head, "x-amz-meta-sha256");
+        string content = try BulkUpload.Field(head, "content-type");
+        string cache = try BulkUpload.Field(head, "cache-control");
+        if (tag == "" || digest != item.Sha256 || (item.ContentType != "" && content != item.ContentType) ||
+            (item.CacheControl != "" && cache != item.CacheControl))
+            return Result<void,string>.Failure("s3.metadata_changed");
+        var read = try S3Requests.Head(origin, bucket, item.Key);
+        read.method = "GET";
+        read.headers.Add(ClientHeader("if-match", ByteBuffer.FromUtf8(tag)));
+        return session.VerifyBody(read, item, token);
+    }
+}

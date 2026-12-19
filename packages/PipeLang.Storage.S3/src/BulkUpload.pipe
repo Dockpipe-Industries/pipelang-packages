@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+
+/// <summary>Immutable transfer and verification against the current S3 generation.</summary>
+public Class BulkUpload {
+    public bool RequirePartETag = false;
+    private string origin;
+    private string bucket;
+    private TransferBudget budget;
+    private IObjectSession session;
+
+    public BulkUpload(string endpoint, string name, TransferBudget limits, IObjectSession client) {
+        origin = endpoint;
+        bucket = name;
+        budget = limits;
+        session = client;
+    }
+
+    public static Result<string,string> Field(ClientResponse response, string name) {
+        string value = "";
+        bool seen = false;
+        foreach (ClientHeader field in response.headers) {
+            if (field.name == name) {
+                if (seen || field.value.Length == 0)
+                    return Result<string,string>.Failure("s3.invalid_header");
+                seen = true;
+                value = field.value.DecodeUtf8();
+            }
+        }
+        return Result<string,string>.Success(value);
+    }
+
+    private static ClientRequest Add(ClientRequest request, string name, string value) {
+        if (value != "")
+            request.headers.Add(ClientHeader(name, ByteBuffer.FromUtf8(value)));
+        return request;
+    }
+
+    private Result<void,string> Reconcile(ObjectSpec item,
+        ClientResponse head,
+        List<VerifiedObject> trusted,
+        CancellationToken token) {
+        if (head.status != 200)
+            return Result<void,string>.Failure("s3.head_failed");
+        string length = try Field(head, "content-length");
+        string etag = try Field(head, "etag");
+        string digest = try Field(head, "x-amz-meta-sha256");
+        string content = try Field(head, "content-type");
+        string cache = try Field(head, "cache-control");
+        if (length != string.FromInt(item.Size) || (digest != "" && digest != item.Sha256) ||
+            (item.ContentType != "" && content != item.ContentType) ||
+            (item.CacheControl != "" && cache != item.CacheControl))
+            return Result<void,string>.Failure("s3.object_conflict");
+        int size = string.Utf8Length(etag);
+        if (size < 3 || !ObjectPlan.Header(etag) || string.ByteAtOr(etag, 0, -1) != 34 ||
+            string.ByteAtOr(etag, size - 1, -1) != 34)
+            return Result<void,string>.Failure("s3.invalid_etag");
+
+        bool matched = false;
+        bool readback = false;
+        foreach (VerifiedObject prior in trusted) {
+            if (prior.Key != item.Key)
+                continue;
+            if (matched || prior.Origin != origin || prior.Bucket != bucket ||
+                prior.Size != item.Size || prior.Sha256 != item.Sha256 || (prior.ETag != "" && prior.ETag != etag))
+                return Result<void,string>.Failure("s3.receipt_conflict");
+            matched = true;
+            readback = prior.ETag == "";
+        }
+
+        if (!matched && RequirePartETag) {
+            if (digest != item.Sha256)
+                return Result<void,string>.Failure("s3.missing_metadata");
+            string expected = try PartETag.Compute(item, budget.PartMiB * 1048576, token);
+            if (etag != expected)
+                return Result<void,string>.Failure("s3.etag_mismatch");
+        } else if (!matched || readback) {
+            var read = try S3Requests.Head(origin, bucket, item.Key);
+            read.method = "GET";
+            read = Add(read, "if-match", etag);
+            try session.VerifyBody(read, item, token);
+        }
+        var receipt = VerifiedObject(origin, bucket, item.Key, item.Size, item.Sha256, etag);
+        return session.Save(receipt, token);
+    }
+
+    private Result<void,string> Transfer(ObjectSpec item,
+        List<VerifiedObject> trusted,
+        bool verifyOnly,
+        CancellationToken token) {
+        var probe = try S3Requests.Head(origin, bucket, item.Key);
+        var head = try session.Send(probe, token);
+        if (head.status == 404 && !verifyOnly) {
+            var write = try S3Requests.Head(origin, bucket, item.Key);
+            write.method = "PUT";
+            write = Add(write, "if-none-match", "*");
+            write = Add(write, "x-amz-meta-sha256", item.Sha256);
+            write = Add(write, "content-type", item.ContentType);
+            write = Add(write, "cache-control", item.CacheControl);
+            try session.WriteObject(write, item, budget, token);
+            head = try session.Send(probe, token);
+        }
+        return Reconcile(item, head, trusted, token);
+    }
+
+    /// <summary>Recheck local identities before writes. Finish payloads before commit markers.</summary>
+    public Result<void,string> Run(List<ObjectSpec> objects,
+        List<VerifiedObject> trusted,
+        bool dryRun,
+        bool verifyOnly,
+        CancellationToken token) {
+        try ObjectPlan.Validate(origin, bucket, budget, objects, token);
+        foreach (ObjectSpec item in objects)
+            try session.CheckSource(item, token);
+        if (dryRun)
+            return Result<void,string>.Success();
+
+        for (int phase = 0; phase < 2; phase = phase + 1) {
+            foreach (ObjectSpec item in objects) {
+                if (token.IsCancellationRequested)
+                    return Result<void,string>.Cancelled("s3.cancelled");
+                if (item.PublishLast == (phase == 1))
+                    try Transfer(item, trusted, verifyOnly, token);
+            }
+        }
+        return Result<void,string>.Success();
+    }
+}

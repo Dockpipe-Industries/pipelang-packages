@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeLang.Native;
+
+/// <summary>Sign a path-style request with temporary in-memory signing material.</summary>
+public Class SignatureV4 {
+    private string access;
+    private ByteBuffer secret;
+    private string region;
+
+    public SignatureV4(string identifier, ByteBuffer key, string location) {
+        access = identifier;
+        secret = key;
+        region = location;
+    }
+
+    /// <summary>Encode digest bytes without converting binary keys to text.</summary>
+    public static string Hex(ByteBuffer data) {
+        string alphabet = "0123456789abcdef";
+        string result = "";
+        foreach (uint32 octet in data) {
+            int value = int.FromUInt32(octet);
+            result = result + string.Utf8Slice(alphabet, value / 16, 1) +
+                string.Utf8Slice(alphabet, value % 16, 1);
+        }
+        return result;
+    }
+
+    private static Result<ByteBuffer,string> Mac(ByteBuffer key, string message, CancellationToken token) {
+        var bytes = ByteBuffer.Empty();
+        bytes.Append(key);
+        bytes.Append(ByteBuffer.FromUtf8(message));
+        var result = Native.Call("mac_sha256", NativePacket(key.Length, bytes), 32, token);
+        if (result.IsCancelled)
+            return Result<ByteBuffer,string>.Cancelled("s3.cancelled");
+        if (result.IsFailure || result.Value.bytes.Length != 32)
+            return Result<ByteBuffer,string>.Failure("s3.hmac_failed");
+        return Result<ByteBuffer,string>.Success(result.Value.bytes);
+    }
+
+    private Result<string,string> Signature(string timestamp, string canonical, CancellationToken token) {
+        string day = string.Utf8Slice(timestamp, 0, 8);
+        string scope = day + "/" + region + "/s3/aws4_request";
+        var hash = try StreamDigest.Begin(token);
+        try hash.Write(ByteBuffer.FromUtf8(canonical), token);
+        string digest = try hash.Finish(token);
+        string message = "AWS4-HMAC-SHA256\n" + timestamp + "\n" + scope + "\n" + digest;
+        var initial = ByteBuffer.FromUtf8("AWS4");
+        initial.Append(secret);
+        var dateKey = try Mac(initial, day, token);
+        var regionKey = try Mac(dateKey, region, token);
+        var serviceKey = try Mac(regionKey, "s3", token);
+        var signingKey = try Mac(serviceKey, "aws4_request", token);
+        var signedBytes = try Mac(signingKey, message, token);
+        return Result<string,string>.Success(Hex(signedBytes));
+    }
+
+    /// <summary>Sign the exact encoded target and all emitted caller headers.
+    /// Query pairs must already be in canonical encoded order.</summary>
+    public Result<ClientRequest,string> Sign(ClientRequest request,
+        string timestamp,
+        string payload,
+        CancellationToken token) {
+        if (access == "" || secret.Length == 0 || region == "" || !ObjectPlan.Header(access) ||
+            !ObjectPlan.Header(region) || string.Utf8Length(timestamp) != 16 ||
+            !S3Requests.Origin(request.origin) || string.Utf8Length(payload) != 64)
+            return Result<ClientRequest,string>.Failure("s3.invalid_signing_input");
+        string host = string.Utf8Slice(request.origin, 8, string.Utf8Length(request.origin) - 8);
+        string path = request.target;
+        string query = "";
+        int separator = string.Utf8IndexOf(path, "?", 0);
+        if (separator >= 0) {
+            query = string.Utf8Slice(path, separator + 1, string.Utf8Length(path) - separator - 1);
+            path = string.Utf8Slice(path, 0, separator);
+        }
+        request.headers.Add(ClientHeader("x-amz-content-sha256", ByteBuffer.FromUtf8(payload)));
+        request.headers.Add(ClientHeader("x-amz-date", ByteBuffer.FromUtf8(timestamp)));
+        Array<string> names = ["cache-control", "content-type", "host", "if-match", "if-none-match",
+            "range", "x-amz-content-sha256", "x-amz-date", "x-amz-meta-sha256"];
+        string canonical = "";
+        string fields = "";
+        int used = 0;
+        for (int index = 0; index < names.Count; index = index + 1) {
+            string name = names.At(index);
+            string value = "";
+            if (name == "host")
+                value = host;
+            foreach (ClientHeader field in request.headers) {
+                if (field.name != name)
+                    continue;
+                if (value != "" || field.value.Length == 0)
+                    return Result<ClientRequest,string>.Failure("s3.duplicate_header");
+                value = field.value.DecodeUtf8();
+                if (!ObjectPlan.Header(value) || string.StartsWith(value, " ") ||
+                    string.ByteAtOr(value, string.Utf8Length(value) - 1, -1) == 32 ||
+                    string.Utf8IndexOf(value, "  ", 0) >= 0)
+                    return Result<ClientRequest,string>.Failure("s3.invalid_header");
+                used = used + 1;
+            }
+            if (value != "") {
+                if (fields != "")
+                    fields = fields + ";";
+                fields = fields + name;
+                canonical = canonical + name + ":" + value + "\n";
+            }
+        }
+        if (used != request.headers.Count)
+            return Result<ClientRequest,string>.Failure("s3.unsigned_header");
+        string text = request.method + "\n" + path + "\n" + query + "\n" + canonical + "\n" + fields + "\n" + payload;
+        string signature = try Signature(timestamp, text, token);
+        string scope = string.Utf8Slice(timestamp, 0, 8) + "/" + region + "/s3/aws4_request";
+        string authorization = "AWS4-HMAC-SHA256 Credential=" + access + "/" + scope +
+            ",SignedHeaders=" + fields + ",Signature=" + signature;
+        request.headers.Add(ClientHeader("authorization", ByteBuffer.FromUtf8(authorization)));
+        return Result<ClientRequest,string>.Success(request);
+    }
+}

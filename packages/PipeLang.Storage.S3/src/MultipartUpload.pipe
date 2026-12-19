@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+
+/// <summary>Keep a single upload ID until conditional completion or explicit abort.</summary>
+public Class MultipartUpload {
+    private SignedSession session;
+
+    public MultipartUpload(SignedSession client) {
+        session = client;
+    }
+
+    private static Result<string,string> UploadId(string document) {
+        int start = string.Utf8IndexOf(document, "<UploadId>", 0);
+        int end = string.Utf8IndexOf(document, "</UploadId>", 0);
+        if (start < 0 || end <= start + 10 || end - start > 1034 ||
+            string.Utf8IndexOf(document, "<UploadId>", start + 10) >= 0)
+            return Result<string,string>.Failure("s3.invalid_upload_id");
+        string identifier = string.Utf8Slice(document, start + 10, end - start - 10);
+        return S3Requests.QueryValue(identifier);
+    }
+
+    private static Result<string,string> PartTag(ClientResponse response) {
+        if (response.status != 200)
+            return Result<string,string>.Failure("s3.part_failed");
+        string tag = "";
+        foreach (ClientHeader field in response.headers) {
+            if (field.name != "etag")
+                continue;
+            if (tag != "" || field.value.Length < 3 || field.value.Length > 130)
+                return Result<string,string>.Failure("s3.invalid_part_etag");
+            tag = field.value.DecodeUtf8();
+        }
+        int length = string.Utf8Length(tag);
+        if (length < 3 || string.ByteAtOr(tag, 0, -1) != 34 || string.ByteAtOr(tag, length - 1, -1) != 34)
+            return Result<string,string>.Failure("s3.missing_part_etag");
+        for (int index = 1; index < length - 1; index = index + 1) {
+            int code = string.ByteAtOr(tag, index, -1);
+            if (!(code >= 48 && code <= 57) && !(code >= 97 && code <= 102) && !(code >= 65 && code <= 70))
+                return Result<string,string>.Failure("s3.invalid_part_etag");
+        }
+        return Result<string,string>.Success(tag);
+    }
+
+    /// <summary>Hash and send the exact byte range for a single numbered part.</summary>
+    public Result<string,string> Part(ClientRequest request,
+        ObjectSpec item,
+        int partSize,
+        string identifier,
+        int number,
+        CancellationToken token) {
+        int offset = (number - 1) * partSize;
+        int count = item.Size - offset;
+        if (count > partSize)
+            count = partSize;
+        var file = new FileBody(item.Source, offset, count);
+        string digest = try file.Digest(token);
+        var part = new ClientRequest { origin = request.origin, method = "PUT",
+            target = request.target + "?partNumber=" + string.FromInt(number) + "&uploadId=" + identifier };
+        var response = try session.Exchange(part, file, count, digest, token);
+        return PartTag(response);
+    }
+
+    private Result<void,string> Parts(ClientRequest request,
+        ObjectSpec item,
+        int partSize,
+        string identifier,
+        CancellationToken token) {
+        string document = "<CompleteMultipartUpload>";
+        int number = 1;
+        int total = (item.Size + partSize - 1) / partSize;
+        while (number <= total) {
+            var tags = List<string>.Empty();
+            if (session.PartWorkers == 1) {
+                string tag = try Part(request, item, partSize, identifier, number, token);
+                tags.Add(tag);
+            } else {
+                var jobs = List<TransferJob>.Empty();
+                var limits = TransferBudget(1, 1, 1, partSize / 1048576);
+                while (jobs.Count < session.PartWorkers && number + jobs.Count <= total) {
+                    jobs.Add(TransferJob(session.Profile, request.origin, session.BucketName,
+                        item, limits, identifier, number + jobs.Count, false));
+                }
+                var pool = new TransferPool();
+                tags = try pool.Run(jobs, token);
+            }
+            foreach (string tag in tags) {
+                if (tag == "")
+                    return Result<void,string>.Failure("s3.part_failed");
+                document = document + "<Part><PartNumber>" + string.FromInt(number) +
+                    "</PartNumber><ETag>" + tag + "</ETag></Part>";
+                number = number + 1;
+            }
+        }
+        try session.CheckSource(item, token);
+        var complete = new ClientRequest { origin = request.origin, method = "POST",
+            target = request.target + "?uploadId=" + identifier,
+            body = ByteBuffer.FromUtf8(document + "</CompleteMultipartUpload>") };
+        foreach (ClientHeader field in request.headers) {
+            if (field.name == "if-none-match" || field.name == "if-match")
+                complete.headers.Add(field);
+        }
+        var committed = try session.Send(complete, token);
+        string xml = committed.body.DecodeUtf8();
+        if (committed.status != 200 || string.Utf8IndexOf(xml, "<Error", 0) >= 0 ||
+            string.Utf8IndexOf(xml, "<CompleteMultipartUploadResult", 0) < 0)
+            return Result<void,string>.Failure("s3.completion_failed");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Initiate with metadata and apply write preconditions only at completion.</summary>
+    public Result<void,string> Write(ClientRequest request, ObjectSpec item, int partSize, CancellationToken token) {
+        if (partSize < 8388608 || partSize > 268435456 || item.Size > partSize * 10000)
+            return Result<void,string>.Failure("s3.invalid_part_size");
+        var begin = new ClientRequest { origin = request.origin, method = "POST", target = request.target + "?uploads=" };
+        foreach (ClientHeader field in request.headers) {
+            if (field.name != "if-none-match" && field.name != "if-match")
+                begin.headers.Add(field);
+        }
+        var opened = try session.Send(begin, token);
+        if (opened.status != 200)
+            return Result<void,string>.Failure("s3.initiation_failed");
+        string identifier = try UploadId(opened.body.DecodeUtf8());
+        var result = Parts(request, item, partSize, identifier, token);
+        if (!result.IsSuccess) {
+            var abort = new ClientRequest { origin = request.origin, method = "DELETE",
+                target = request.target + "?uploadId=" + identifier };
+            var cleanup = session.Send(abort, CancellationToken.None);
+            if (!cleanup.IsSuccess || (cleanup.Value.status != 204 && cleanup.Value.status != 404)) {
+                if (result.IsCancelled)
+                    return Result<void,string>.Cancelled("s3.abort_unconfirmed");
+                return Result<void,string>.Failure("s3.abort_unconfirmed");
+            }
+        }
+        return result;
+    }
+}

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeLang.Json;
+import PipeServe.Client.Native;
+
+/// <summary>Load a provider profile privately mounted by the invoking workflow.</summary>
+public json(snake_case) Record S3Profile {
+    public string Endpoint;
+    public string Bucket;
+    public string Region;
+    public string AuthorityFile;
+    public string AccessKey;
+    public string SecretKey;
+}
+
+public Class S3Connection {
+    /// <summary>Verify destination scope before sending even a HEAD request.</summary>
+    public static Result<SignedSession,string> Open(string path,
+        string endpoint,
+        string bucket,
+        IReceiptStore store,
+        CancellationToken token) {
+        var bytes = try File.ReadBytes(path, 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var profile = try S3ProfileJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (!S3Requests.Origin(endpoint) || !S3Requests.Bucket(bucket) ||
+            endpoint != profile.Endpoint || bucket != profile.Bucket)
+            return Result<SignedSession,string>.Failure("s3.profile_mismatch");
+        var target = ClientRoute.HttpsEndpoint(endpoint, 0);
+        int route = try ClientRoute.Resolve(target.ip, token);
+        var roots = try File.ReadBytes(profile.AuthorityFile, 262144, token);
+        var identity = ClientTlsIdentity(false, roots, ByteBuffer.Empty(), ByteBuffer.Empty());
+        var signer = new SignatureV4(profile.AccessKey, ByteBuffer.FromUtf8(profile.SecretKey), profile.Region);
+        var client = new SignedSession(endpoint, bucket, route, identity, signer, store);
+        client.Profile = path;
+        return Result<SignedSession,string>.Success(client);
+    }
+}

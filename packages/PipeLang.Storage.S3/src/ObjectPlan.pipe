@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+
+/// <summary>Expected immutable object and its byte identity.</summary>
+public Record ObjectSpec {
+    public string Key;
+    public string Source;
+    public int Size;
+    public string Sha256;
+    public string ContentType;
+    public string CacheControl;
+    public bool PublishLast;
+}
+
+/// <summary>Limit total parallel requests, including multipart workers.</summary>
+public Record TransferBudget {
+    public int Workers;
+    public int PartWorkers;
+    public int MaximumRequests;
+    public int PartMiB;
+}
+
+/// <summary>Bind a previously verified byte stream to an exact object generation.</summary>
+public Record VerifiedObject {
+    public string Origin;
+    public string Bucket;
+    public string Key;
+    public int Size;
+    public string Sha256;
+    public string ETag;
+}
+
+/// <summary>File and signing capabilities supplied by the publishing host.
+/// The sender must sign the final request, reject redirects and stream the
+/// specified source without exposing credentials in paths or diagnostics.</summary>
+public source Interface IObjectSession {
+    Result<void,string> CheckSource(ObjectSpec item, CancellationToken token);
+    Result<ClientResponse,string> Send(ClientRequest request, CancellationToken token);
+    Result<void,string> WriteObject(ClientRequest request,
+        ObjectSpec item,
+        TransferBudget budget,
+        CancellationToken token);
+    Result<void,string> VerifyBody(ClientRequest request, ObjectSpec item, CancellationToken token);
+    Result<void,string> Save(VerifiedObject receipt, CancellationToken token);
+}
+
+/// <summary>Validate the complete plan before opening any remote connection.</summary>
+public Class ObjectPlan {
+    public static bool Header(string value) {
+        int size = string.Utf8Length(value);
+        if (size > 1024)
+            return false;
+        bool nonblank = false;
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            if (code < 32 || code > 126)
+                return false;
+            if (code != 32)
+                nonblank = true;
+        }
+        return size == 0 || nonblank;
+    }
+
+    private static bool Digest(string value) {
+        if (string.Utf8Length(value) != 64)
+            return false;
+        for (int index = 0; index < 64; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            if (!(code >= 48 && code <= 57) && !(code >= 97 && code <= 102))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Validate worker limits, multipart size, keys and signed attributes.</summary>
+    public static Result<void,string> Validate(string origin,
+        string bucket,
+        TransferBudget budget,
+        List<ObjectSpec> objects,
+        CancellationToken token) {
+        if (!S3Requests.Origin(origin) || !S3Requests.Bucket(bucket))
+            return Result<void,string>.Failure("s3.invalid_destination");
+        if (budget.Workers < 1 || budget.Workers > 16 || budget.PartWorkers < 1 ||
+            budget.PartWorkers > 8 || budget.PartMiB < 8 || budget.PartMiB > 256 ||
+            budget.MaximumRequests > 16 || budget.Workers * budget.PartWorkers > budget.MaximumRequests)
+            return Result<void,string>.Failure("s3.invalid_request_budget");
+
+        string keys = "\n";
+        foreach (ObjectSpec item in objects) {
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("s3.cancelled");
+            string target = try S3Requests.Target(bucket, item.Key);
+            if (string.Utf8IndexOf(keys, "\n" + target + "\n", 0) >= 0)
+                return Result<void,string>.Failure("s3.duplicate_key");
+            keys = keys + target + "\n";
+            if (item.Source == "" || item.Size < 0 || item.Size > budget.PartMiB * 1048576 * 10000 ||
+                !Digest(item.Sha256) || !Header(item.ContentType) || !Header(item.CacheControl))
+                return Result<void,string>.Failure("s3.invalid_object");
+        }
+        return Result<void,string>.Success();
+    }
+}
