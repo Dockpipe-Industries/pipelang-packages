@@ -17,6 +17,12 @@ public json(snake_case) Record S3Profile {
 
 public Class S3Connection {
     /// <summary>Verify destination scope before sending even a HEAD request.</summary>
+    /// <param name="path">Filesystem path selected by the caller.</param>
+    /// <param name="endpoint">HTTPS origin of the storage service.</param>
+    /// <param name="bucket">Destination bucket name.</param>
+    /// <param name="store">Receipt store for verified writes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A session bound to the selected destination and credentials.</returns>
     public static Result<SignedSession,string> Open(string path,
         string endpoint,
         string bucket,
@@ -28,6 +34,7 @@ public Class S3Connection {
         if (!S3Requests.Origin(endpoint) || !S3Requests.Bucket(bucket) ||
             endpoint != profile.Endpoint || bucket != profile.Bucket)
             return Result<SignedSession,string>.Failure("s3.profile_mismatch");
+
         var target = ClientRoute.HttpsEndpoint(endpoint, 0);
         int route = try ClientRoute.Resolve(target.ip, token);
         var roots = try File.ReadBytes(profile.AuthorityFile, 262144, token);
@@ -35,6 +42,7 @@ public Class S3Connection {
         var signer = new SignatureV4(profile.AccessKey, ByteBuffer.FromUtf8(profile.SecretKey), profile.Region);
         var client = new SignedSession(endpoint, bucket, route, identity, signer, store);
         client.Profile = path;
+
         return Result<SignedSession,string>.Success(client);
     }
 }

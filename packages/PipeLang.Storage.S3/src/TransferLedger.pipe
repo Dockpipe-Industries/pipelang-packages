@@ -19,11 +19,18 @@ public Class TransferLedger : IReceiptStore {
     private ReceiptFile receiptFile;
     private TransferState state;
 
+    /// <summary>Bind the ledger to the reviewed plan and destination.</summary>
+    /// <param name="file">Path to the local progress ledger.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="endpoint">HTTPS origin of the storage service.</param>
+    /// <param name="bucket">Destination bucket name.</param>
     public TransferLedger(string file, string digest, string endpoint, string bucket) {
         receiptFile = new ReceiptFile(file);
         state = TransferState(1, digest, endpoint, bucket, "planned", List<VerifiedObject>.Empty());
     }
 
+    /// <summary>Acquire the receipt lease and restore only matching transfer progress.</summary>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Open(CancellationToken token) {
         try receiptFile.Open(token);
         var loaded = Restore(token);
@@ -32,6 +39,7 @@ public Class TransferLedger : IReceiptStore {
         return loaded;
     }
 
+    /// <summary>Check the saved destination and object identities before resuming.</summary>
     private Result<void,string> Restore(CancellationToken token) {
         var bytes = try receiptFile.Read(token);
         if (bytes.Length != 0) {
@@ -42,9 +50,11 @@ public Class TransferLedger : IReceiptStore {
                 return Result<void,string>.Failure("s3.state_mismatch");
             state = previous;
         }
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Release the ledger lease after the last checkpoint.</summary>
     public Result<void,string> Close() {
         return receiptFile.Close();
     }
@@ -53,19 +63,27 @@ public Class TransferLedger : IReceiptStore {
 
     public List<VerifiedObject> Objects() => state.Objects;
 
+    /// <summary>Write the complete updated ledger before exposing the new state.</summary>
     private Result<void,string> Persist(CancellationToken token) {
         var bytes = try TransferStateJsonCodec.EncodeOwned(state, 1048576, false, token);
         return receiptFile.Replace(bytes, token);
     }
 
+    /// <summary>Record the next publication phase after verifying its prerequisites.</summary>
+    /// <param name="phase">Publication phase to record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Advance(string phase, CancellationToken token) {
         state.Phase = phase;
         return Persist(token);
     }
 
+    /// <summary>Record a verified object against the current plan before checkpointing progress.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
         if (receipt.Origin != state.Endpoint || receipt.Bucket != state.Bucket)
             return Result<void,string>.Failure("s3.receipt_mismatch");
+
         foreach (VerifiedObject previous in state.Objects) {
             if (previous.Key == receipt.Key) {
                 if (previous.ETag != receipt.ETag || previous.Sha256 != receipt.Sha256 || previous.Size != receipt.Size)
@@ -74,6 +92,7 @@ public Class TransferLedger : IReceiptStore {
             }
         }
         state.Objects.Add(receipt);
+
         return Persist(token);
     }
 }

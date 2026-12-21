@@ -10,6 +10,12 @@ public Class ParallelUpload {
     private TransferBudget budget;
     private SignedSession session;
 
+    /// <summary>Configure concurrent transfers within the shared connection limit.</summary>
+    /// <param name="configuration">Worker configuration for this upload.</param>
+    /// <param name="endpoint">HTTPS origin of the storage service.</param>
+    /// <param name="name">Destination bucket.</param>
+    /// <param name="limits">Request and concurrency bounds.</param>
+    /// <param name="client">Session that owns authenticated storage requests.</param>
     public ParallelUpload(string configuration,
         string endpoint,
         string name,
@@ -22,15 +28,18 @@ public Class ParallelUpload {
         session = client;
     }
 
+    /// <summary>Execute one group of independent uploads within the concurrency limit.</summary>
     private Result<void,string> Wave(List<TransferJob> jobs, CancellationToken token) {
         var pool = new TransferPool();
         var tags = try pool.Run(jobs, token);
         bool failed = false;
+
         for (int index = 0; index < jobs.Count; index = index + 1) {
             if (tags.At(index) == "") {
                 failed = true;
                 continue;
             }
+
             var item = jobs.At(index).Item;
             var receipt = VerifiedObject(origin, bucket, item.Key, item.Size, item.Sha256, tags.At(index));
             try session.Save(receipt, token);
@@ -41,6 +50,10 @@ public Class ParallelUpload {
     }
 
     /// <summary>Keep previously verified generations on the parent path and cap in-flight jobs.</summary>
+    /// <param name="objects">Objects in the current transfer phase.</param>
+    /// <param name="trusted">Trusted prior transfer evidence.</param>
+    /// <param name="verifyOnly">Whether to restrict the operation to verification.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Run(List<ObjectSpec> objects,
         List<VerifiedObject> trusted,
         bool verifyOnly,
@@ -50,6 +63,7 @@ public Class ParallelUpload {
         upload.RequirePartETag = RequirePartETag;
         if (verifyOnly)
             return upload.Run(objects, trusted, false, true, token);
+
         foreach (ObjectSpec item in objects)
             try session.CheckSource(item, token);
         for (int phase = 0; phase < 2; phase = phase + 1) {
@@ -60,6 +74,7 @@ public Class ParallelUpload {
                     continue;
                 selected.Add(item);
                 bool known = false;
+
                 foreach (VerifiedObject prior in trusted) {
                     if (prior.Key == item.Key)
                         known = true;
@@ -81,6 +96,7 @@ public Class ParallelUpload {
             if (phase == 0 && selected.Count > 0)
                 try upload.Run(selected, trusted, false, true, token);
         }
+
         return Result<void,string>.Success();
     }
 }

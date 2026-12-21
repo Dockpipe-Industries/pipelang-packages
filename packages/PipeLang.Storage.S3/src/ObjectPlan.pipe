@@ -36,23 +36,51 @@ public Record VerifiedObject {
 /// The sender must sign the final request, reject redirects and stream the
 /// specified source without exposing credentials in paths or diagnostics.</summary>
 public source Interface IObjectSession {
+    /// <summary>Check that the local bytes still match the reviewed object identity.</summary>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     Result<void,string> CheckSource(ObjectSpec item, CancellationToken token);
+
+    /// <summary>Submit the final request through the configured transport.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The response or the transport failure.</returns>
     Result<ClientResponse,string> Send(ClientRequest request, CancellationToken token);
+
+    /// <summary>Transfer the reviewed object within the shared request budget.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="budget">Part size and concurrency limits for this transfer.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     Result<void,string> WriteObject(ClientRequest request,
         ObjectSpec item,
         TransferBudget budget,
         CancellationToken token);
+
+    /// <summary>Verify the downloaded object against its expected byte count and digest.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     Result<void,string> VerifyBody(ClientRequest request, ObjectSpec item, CancellationToken token);
+
+    /// <summary>Persist a receipt for the exact verified object generation.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     Result<void,string> Save(VerifiedObject receipt, CancellationToken token);
 }
 
 /// <summary>Validate the complete plan before opening any remote connection.</summary>
 public Class ObjectPlan {
+    /// <summary>Validate metadata before including it in an HTTP header.</summary>
+    /// <param name="value">Value supplied by the caller.</param>
+    /// <returns>True when the value is admissible in an HTTP header.</returns>
     public static bool Header(string value) {
         int size = string.Utf8Length(value);
         if (size > 1024)
             return false;
+
         bool nonblank = false;
+
         for (int index = 0; index < size; index = index + 1) {
             int code = string.ByteAtOr(value, index, -1);
             if (code < 32 || code > 126)
@@ -60,21 +88,29 @@ public Class ObjectPlan {
             if (code != 32)
                 nonblank = true;
         }
+
         return size == 0 || nonblank;
     }
 
     private static bool Digest(string value) {
         if (string.Utf8Length(value) != 64)
             return false;
+
         for (int index = 0; index < 64; index = index + 1) {
             int code = string.ByteAtOr(value, index, -1);
             if (!(code >= 48 && code <= 57) && !(code >= 97 && code <= 102))
                 return false;
         }
+
         return true;
     }
 
     /// <summary>Validate worker limits, multipart size, keys and signed attributes.</summary>
+    /// <param name="origin">Request origin including its scheme.</param>
+    /// <param name="bucket">Destination bucket name.</param>
+    /// <param name="budget">Part size and concurrency limits for this transfer.</param>
+    /// <param name="objects">Objects in the current transfer phase.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Validate(string origin,
         string bucket,
         TransferBudget budget,
@@ -91,6 +127,7 @@ public Class ObjectPlan {
         foreach (ObjectSpec item in objects) {
             if (token.IsCancellationRequested)
                 return Result<void,string>.Cancelled("s3.cancelled");
+
             string target = try S3Requests.Target(bucket, item.Key);
             if (string.Utf8IndexOf(keys, "\n" + target + "\n", 0) >= 0)
                 return Result<void,string>.Failure("s3.duplicate_key");
@@ -99,6 +136,7 @@ public Class ObjectPlan {
                 !Digest(item.Sha256) || !Header(item.ContentType) || !Header(item.CacheControl))
                 return Result<void,string>.Failure("s3.invalid_object");
         }
+
         return Result<void,string>.Success();
     }
 }

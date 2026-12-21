@@ -9,12 +9,21 @@ public Class ObjectCommit {
     private string origin;
     private string bucket;
 
+    /// <summary>Select the destination whose object generations will be checked.</summary>
+    /// <param name="client">Session that owns authenticated storage requests.</param>
+    /// <param name="endpoint">HTTPS origin of the storage service.</param>
+    /// <param name="name">Destination bucket.</param>
     public ObjectCommit(SignedSession client, string endpoint, string name) {
         session = client;
         origin = endpoint;
         bucket = name;
     }
 
+    /// <summary>Inspect the remote object before deciding whether to create or replace it.</summary>
+    /// <param name="key">Storage object key.</param>
+    /// <param name="content">Whether to retrieve the body with the metadata.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The response to the requested metadata or content read.</returns>
     public Result<ClientResponse,string> Current(string key, bool content, CancellationToken token) {
         var request = try S3Requests.Head(origin, bucket, key);
         if (content)
@@ -25,9 +34,13 @@ public Class ObjectCommit {
         return Result<ClientResponse,string>.Success(response);
     }
 
+    /// <summary>Extract the storage generation for a conditional write.</summary>
+    /// <param name="response">Response returned by the remote service.</param>
+    /// <returns>The response entity tag or a validation error.</returns>
     public static Result<string,string> Generation(ClientResponse response) {
         if (response.status == 404)
             return Result<string,string>.Success("");
+
         string tag = try BulkUpload.Field(response, "etag");
         int size = string.Utf8Length(tag);
         if (response.status != 200 || size < 3 || !ObjectPlan.Header(tag) ||
@@ -37,6 +50,9 @@ public Class ObjectCommit {
     }
 
     /// <summary>An absent predecessor requires create-only. A stale generation fails closed.</summary>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="previous">Expected entity tag, or an empty string for conditional creation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Commit(ObjectSpec item, string previous, CancellationToken token) {
         try session.CheckSource(item, token);
         var request = try S3Requests.Head(origin, bucket, item.Key);
@@ -54,6 +70,7 @@ public Class ObjectCommit {
         var sent = try session.Exchange(request, source, item.Size, item.Sha256, token);
         if (sent.status != 200)
             return Result<void,string>.Failure("s3.conditional_commit_failed");
+
         var head = try Current(item.Key, false, token);
         string tag = try Generation(head);
         string digest = try BulkUpload.Field(head, "x-amz-meta-sha256");
@@ -62,9 +79,11 @@ public Class ObjectCommit {
         if (tag == "" || digest != item.Sha256 || (item.ContentType != "" && content != item.ContentType) ||
             (item.CacheControl != "" && cache != item.CacheControl))
             return Result<void,string>.Failure("s3.metadata_changed");
+
         var read = try S3Requests.Head(origin, bucket, item.Key);
         read.method = "GET";
         read.headers.Add(ClientHeader("if-match", ByteBuffer.FromUtf8(tag)));
+
         return session.VerifyBody(read, item, token);
     }
 }

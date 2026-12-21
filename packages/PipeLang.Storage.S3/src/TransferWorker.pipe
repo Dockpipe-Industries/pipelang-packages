@@ -20,22 +20,30 @@ public json(snake_case) Record TransferJob {
 public Class TransferWorker : IReceiptStore {
     private string resultPath;
 
+    /// <summary>Select the worker executable used for a bounded upload job.</summary>
+    /// <param name="path">Filesystem path selected by the caller.</param>
     public TransferWorker(string path) {
         resultPath = path;
     }
 
     /// <summary>Return only the generation verified by this worker. The owner alone commits state.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
         return File.WriteBytesAtomic(resultPath, ByteBuffer.FromUtf8(receipt.ETag), 1024, token);
     }
 
     /// <summary>Dispatch from the embedding executable before processing normal application arguments.</summary>
+    /// <param name="encoded">Encoded request component.</param>
+    /// <param name="path">Filesystem path selected by the caller.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(string encoded, string path, CancellationToken token) {
         var bytes = ByteBuffer.FromUtf8(encoded);
         var job = try TransferJobJsonCodec.DecodeOwned(bytes, new JsonReadLimits { inputBytes = 32768 }, true, token);
         var items = List<ObjectSpec>.Empty();
         items.Add(job.Item);
         try ObjectPlan.Validate(job.Endpoint, job.Bucket, job.Budget, items, token);
+
         var store = new TransferWorker(path);
         var client = try S3Connection.Open(job.Profile, job.Endpoint, job.Bucket, store, token);
         if (job.Part == 0) {
@@ -47,9 +55,11 @@ public Class TransferWorker : IReceiptStore {
         int size = job.Budget.PartMiB * 1048576;
         if (job.Part < 1 || job.Part > 10000 || (job.Part - 1) * size >= job.Item.Size)
             return Result<void,string>.Failure("s3.invalid_part");
+
         var request = try S3Requests.Head(job.Endpoint, job.Bucket, job.Item.Key);
         var multipart = new MultipartUpload(client);
         string tag = try multipart.Part(request, job.Item, size, job.UploadId, job.Part, token);
+
         return File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(tag), 1024, token);
     }
 }

@@ -7,6 +7,9 @@ import PipeServe.Client.Native;
 
 /// <summary>Save only a generation that has passed the remote and local checks.</summary>
 public source Interface IReceiptStore {
+    /// <summary>Persist a receipt for the exact verified object generation.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     Result<void,string> Save(VerifiedObject receipt, CancellationToken token);
 }
 
@@ -22,6 +25,13 @@ public Class SignedSession : IObjectSession {
     private SignatureV4 signer;
     private IReceiptStore receipts;
 
+    /// <summary>Bind a single storage destination, network route and receipt store to the signer.</summary>
+    /// <param name="endpoint">HTTPS origin of the storage service.</param>
+    /// <param name="name">Destination bucket.</param>
+    /// <param name="route">Resolved IPv4 address used for the connection.</param>
+    /// <param name="tls">TLS configuration for the connection.</param>
+    /// <param name="credentials">Signer scoped to the destination.</param>
+    /// <param name="store">Receipt store for verified writes.</param>
     public SignedSession(string endpoint,
         string name,
         int route,
@@ -37,12 +47,14 @@ public Class SignedSession : IObjectSession {
         receipts = store;
     }
 
+    /// <summary>Reject requests outside the configured bucket before signing.</summary>
     private Result<ClientRequest,string> Authorize(ClientRequest request,
         string digest,
         CancellationToken token) {
         if (request.origin != origin || !S3Requests.Bucket(bucket) ||
             !string.StartsWith(request.target, "/" + bucket + "/"))
             return Result<ClientRequest,string>.Failure("s3.wrong_destination");
+
         var clock = Native.Call("utc_basic", NativePacket(0, ByteBuffer.Empty()), 16, token);
         if (clock.IsCancelled)
             return Result<ClientRequest,string>.Cancelled("s3.cancelled");
@@ -50,10 +62,16 @@ public Class SignedSession : IObjectSession {
             return Result<ClientRequest,string>.Failure("s3.clock_failed");
         request.tls = identity;
         request.timeoutMilliseconds = 60000;
+
         return signer.Sign(request, clock.Value.bytes.DecodeUtf8(), digest, token);
     }
 
     /// <summary>Send one exact body with bounded response storage.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="body">Body source for the outgoing request.</param>
+    /// <param name="size">Size in bytes.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<ClientResponse,string> Exchange(ClientRequest request,
         IHttpBodySource body,
         int size,
@@ -69,6 +87,7 @@ public Class SignedSession : IObjectSession {
             bool transient = code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
             if (!transient || attempt == 2 || request.method == "POST")
                 return Result<ClientResponse,string>.Success(ClientResponse(code, response.headers, sink.Bytes()));
+
             int delay = 100;
             if (attempt == 1)
                 delay = 400;
@@ -78,9 +97,14 @@ public Class SignedSession : IObjectSession {
             if (!pause.IsSuccess)
                 return Result<ClientResponse,string>.Failure("s3.retry_interrupted");
         }
+
         return Result<ClientResponse,string>.Failure("s3.retry_exhausted");
     }
 
+    /// <summary>Submit the final request through the configured transport.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The response or the transport failure.</returns>
     public Result<ClientResponse,string> Send(ClientRequest request, CancellationToken token) {
         var hash = try StreamDigest.Begin(token);
         try hash.Write(request.body, token);
@@ -88,10 +112,17 @@ public Class SignedSession : IObjectSession {
         var source = new MemoryBodySource(request.body);
         int size = request.body.Length;
         request.body = ByteBuffer.Empty();
+
         return Exchange(request, source, size, digest, token);
     }
 
-    public Result<void,string> VerifyBody(ClientRequest request, ObjectSpec item, CancellationToken token) {
+    /// <summary>Verify the downloaded object against its expected byte count and digest.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> VerifyBody(ClientRequest request,
+        ObjectSpec item,
+        CancellationToken token) {
         var empty = try StreamDigest.Begin(token);
         string digest = try empty.Finish(token);
         var authorized = try Authorize(request, digest, token);
@@ -104,6 +135,9 @@ public Class SignedSession : IObjectSession {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Check that the local bytes still match the reviewed object identity.</summary>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> CheckSource(ObjectSpec item, CancellationToken token) {
         var file = new FileBody(item.Source, 0, item.Size);
         string digest = try file.Digest(token);
@@ -115,6 +149,11 @@ public Class SignedSession : IObjectSession {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Transfer the reviewed object within the shared request budget.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="budget">Part size and concurrency limits for this transfer.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> WriteObject(ClientRequest request,
         ObjectSpec item,
         TransferBudget budget,
@@ -125,8 +164,10 @@ public Class SignedSession : IObjectSession {
                 return Result<void,string>.Failure("s3.missing_worker_profile");
             PartWorkers = budget.PartWorkers;
             var upload = new MultipartUpload(this);
+
             return upload.Write(request, item, partSize, token);
         }
+
         var file = new FileBody(item.Source, 0, item.Size);
         var response = try Exchange(request, file, item.Size, item.Sha256, token);
         if (response.status != 200 && response.status != 412)
@@ -134,6 +175,9 @@ public Class SignedSession : IObjectSession {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Persist a receipt for the exact verified object generation.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
         return receipts.Save(receipt, token);
     }

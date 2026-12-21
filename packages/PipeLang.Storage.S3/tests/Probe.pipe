@@ -6,6 +6,8 @@ import PipeLang.Storage.S3;
 
 public Class Probe {
     /// <summary>Exercise the complete transport against an isolated HTTPS test peer.</summary>
+    /// <param name="args">Ordered command arguments.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         string endpoint = "https://packages-long-test-hostname-for-large-bucket-123.example.org";
         var ca = try File.ReadBytes(args.At(0), 65536, token);
@@ -13,6 +15,7 @@ public Class Probe {
         var credentials = new SignatureV4("EXAMPLE", ByteBuffer.FromUtf8("fixture"), "auto");
         var ledger = new TransferLedger(args.At(1), args.At(3), endpoint, "bucket");
         try ledger.Open(token);
+
         var session = new SignedSession(endpoint, "bucket", 2130706433, identity, credentials, ledger);
         var limits = TransferBudget(1, 1, 1, 8);
         var transfer = new BulkUpload(endpoint, "bucket", limits, session);
@@ -21,6 +24,7 @@ public Class Probe {
         try transfer.Run(objects, ledger.Objects(), false, false, token);
         try transfer.Run(objects, ledger.Objects(), false, true, token);
         try ledger.Advance("verified-head", token);
+
         return ledger.Close();
     }
 }
