@@ -5,14 +5,6 @@ import PipeServe.Client;
 import PipeLang.Native;
 import PipeServe.Client.Native;
 
-/// <summary>Save only a generation that has passed the remote and local checks.</summary>
-public source Interface IReceiptStore {
-    /// <summary>Persist a receipt for the exact verified object generation.</summary>
-    /// <param name="receipt">Verified release or transfer record.</param>
-    /// <param name="token">Cancellation requested by the caller.</param>
-    Result<void,string> Save(VerifiedObject receipt, CancellationToken token);
-}
-
 /// <summary>Send signed file transfers to one fixed authority and bucket.</summary>
 public Class SignedSession : IObjectSession {
     public string Profile = "";

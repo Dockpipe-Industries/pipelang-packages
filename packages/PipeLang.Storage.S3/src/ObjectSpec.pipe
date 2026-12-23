@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+/// <summary>Expected immutable object and its byte identity.</summary>
+public Record ObjectSpec {
+    public string Key;
+    public string Source;
+    public int Size;
+    public string Sha256;
+    public string ContentType;
+    public string CacheControl;
+    public bool PublishLast;
+}

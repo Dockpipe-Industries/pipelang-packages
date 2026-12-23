@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeLang.Json;
+
+/// <summary>State scoped to one reviewed plan and one destination.</summary>
+public json(snake_case) Record TransferState {
+    public int Schema;
+    public string Identity;
+    public string Endpoint;
+    public string Bucket;
+    public string Phase;
+    public List<VerifiedObject> Objects;
+}

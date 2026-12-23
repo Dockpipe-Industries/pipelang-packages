@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+
+/// <summary>File and signing capabilities supplied by the publishing host.
+/// The sender must sign the final request, reject redirects and stream the
+/// specified source without exposing credentials in paths or diagnostics.</summary>
+public source Interface IObjectSession {
+    /// <summary>Check that the local bytes still match the reviewed object identity.</summary>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    Result<void,string> CheckSource(ObjectSpec item, CancellationToken token);
+
+    /// <summary>Submit the final request through the configured transport.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The response or the transport failure.</returns>
+    Result<ClientResponse,string> Send(ClientRequest request, CancellationToken token);
+
+    /// <summary>Transfer the reviewed object within the shared request budget.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="budget">Part size and concurrency limits for this transfer.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    Result<void,string> WriteObject(ClientRequest request,
+        ObjectSpec item,
+        TransferBudget budget,
+        CancellationToken token);
+
+    /// <summary>Verify the downloaded object against its expected byte count and digest.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    Result<void,string> VerifyBody(ClientRequest request, ObjectSpec item, CancellationToken token);
+
+    /// <summary>Persist a receipt for the exact verified object generation.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    Result<void,string> Save(VerifiedObject receipt, CancellationToken token);
+}

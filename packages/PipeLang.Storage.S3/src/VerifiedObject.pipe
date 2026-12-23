@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+/// <summary>Bind a previously verified byte stream to an exact object generation.</summary>
+public Record VerifiedObject {
+    public string Origin;
+    public string Bucket;
+    public string Key;
+    public int Size;
+    public string Sha256;
+    public string ETag;
+}

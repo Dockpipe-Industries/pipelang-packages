@@ -5,16 +5,6 @@ import PipeServe.Client;
 import PipeLang.Json;
 import PipeServe.Client.Native;
 
-/// <summary>Load a provider profile privately mounted by the invoking workflow.</summary>
-public json(snake_case) Record S3Profile {
-    public string Endpoint;
-    public string Bucket;
-    public string Region;
-    public string AuthorityFile;
-    public string AccessKey;
-    public string SecretKey;
-}
-
 public Class S3Connection {
     /// <summary>Verify destination scope before sending even a HEAD request.</summary>
     /// <param name="path">Filesystem path selected by the caller.</param>

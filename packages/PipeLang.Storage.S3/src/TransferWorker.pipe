@@ -1,20 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module PipeLang.Storage.S3;
 
-import PipeLang.Processes;
 import PipeLang.Json;
-import PipeServe.Client;
-
-public json(snake_case) Record TransferJob {
-    public string Profile;
-    public string Endpoint;
-    public string Bucket;
-    public ObjectSpec Item;
-    public TransferBudget Budget;
-    public string UploadId;
-    public int Part;
-    public bool RequirePartETag;
-}
 
 /// <summary>One isolated child sends one immutable object or one multipart range.</summary>
 public Class TransferWorker : IReceiptStore {
