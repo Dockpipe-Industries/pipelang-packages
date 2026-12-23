@@ -126,6 +126,9 @@ public Class MultipartUpload {
         }
 
         var committed = try session.Send(complete, token);
+        if (committed.status == 412 && complete.headers.Count > 0)
+            return Result<void,string>.Failure("s3.precondition_failed");
+
         string xml = committed.body.DecodeUtf8();
         if (committed.status != 200 || string.Utf8IndexOf(xml, "<Error", 0) >= 0 ||
             string.Utf8IndexOf(xml, "<CompleteMultipartUploadResult", 0) < 0)

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+module StorageTests;
+
+import PipeLang.Storage.S3;
+import PipeServe.Client;
+import PipeLang.Json;
+
+public Class WaveProof {
+    /// <summary>Simulate successful workers around a missing result and a nonzero exit.</summary>
+    private static Result<void,string> Worker(string encoded, string path, CancellationToken token) {
+        var limits = new JsonReadLimits { inputBytes = 32768 };
+        var job = try TransferJobJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(encoded), limits, true, token);
+        if (job.Item.Key == "missing")
+            return Result<void,string>.Success();
+        if (job.Item.Key == "failed")
+            return Result<void,string>.Failure("fixture failure");
+
+        var tag = ByteBuffer.FromUtf8("\"" + job.Item.Key + "\"");
+        return File.WriteBytesAtomic(path, tag, 1024, token);
+    }
+
+    /// <summary>Run local child processes and confirm the failed wave preserves only verified siblings.</summary>
+    /// <param name="args">One fresh absolute ledger path, or the pool's worker arguments.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        if (args.Count == 3 && args.At(0) == "s3-worker")
+            return Worker(args.At(1), args.At(2), token);
+
+        string endpoint = "https://example.org";
+        string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        string source = args.At(0) + ".source";
+        try File.WriteBytesAtomic(source, ByteBuffer.FromUtf8("abc"), 3, token);
+        var ledger = new TransferLedger(args.At(0), digest, endpoint, "bucket");
+        var identity = ClientTlsIdentity(false, ByteBuffer.Empty(), ByteBuffer.Empty(), ByteBuffer.Empty());
+        var credentials = new SignatureV4("EXAMPLE", ByteBuffer.FromUtf8("fixture"), "auto");
+        var session = new SignedSession(endpoint, "bucket", 2130706433, identity, credentials, ledger);
+        var budget = TransferBudget(4, 1, 4, 8);
+        var upload = new ParallelUpload("fixture", endpoint, "bucket", budget, session);
+        var objects = List<ObjectSpec>.Empty();
+        Array<string> keys = ["first", "missing", "failed", "last", "marker"];
+        foreach (string key in keys)
+            objects.Add(ObjectSpec(key, source, 3, digest, "", "", key == "marker"));
+
+        try ledger.Open(token);
+        var result = upload.Run(objects, ledger.Objects(), false, token);
+        try ledger.Close();
+        if (!result.IsFailure || result.Error != "s3.worker_result")
+            return Result<void,string>.Failure("missing worker output did not stop publication");
+
+        var reopened = new TransferLedger(args.At(0), digest, endpoint, "bucket");
+        try reopened.Open(token);
+        try reopened.Close();
+        var saved = reopened.Objects();
+        if (saved.Count != 2 || saved.At(0).Key != "first" || saved.At(0).ETag != "\"first\"" ||
+            saved.At(1).Key != "last" || saved.At(1).ETag != "\"last\"")
+            return Result<void,string>.Failure("lost or misattributed a worker result");
+        return Result<void,string>.Success();
+    }
+}

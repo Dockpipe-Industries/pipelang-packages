@@ -8,31 +8,35 @@ import PipeLang.Native;
 public Class TransferPool {
     private List<int> handles = List<int>.Empty();
     private string directory;
-    private int finished;
+    private List<bool> completed = List<bool>.Empty();
+    private List<string> tags = List<string>.Empty();
 
-    /// <summary>Start one bounded transfer worker with its assigned job.</summary>
-    private Result<List<string>,string> Start(List<TransferJob> jobs, CancellationToken token) {
+    /// <summary>Return admitted jobs in submission order, even after failure or cancellation.</summary>
+    /// <returns>One tag per admitted job. An empty tag means the job produced no verified result.</returns>
+    public List<string> CompletedTags() => tags;
+
+    /// <summary>Start the wave and observe each exit until a terminal error or cancellation.</summary>
+    private Result<void,string> Start(List<TransferJob> jobs, CancellationToken token) {
         var executable = Native.Call("current_executable", NativePacket(0, ByteBuffer.Empty()), 32768, token);
         if (executable.IsCancelled)
-            return Result<List<string>,string>.Cancelled("s3.cancelled");
+            return Result<void,string>.Cancelled("s3.cancelled");
         if (executable.IsFailure)
-            return Result<List<string>,string>.Failure("s3.worker_executable");
+            return Result<void,string>.Failure("s3.worker_executable");
 
         string worker = executable.Value.bytes.DecodeUtf8();
         // Nested multipart workers need a writable, private scratch directory.
         // Keep the inherited environment empty even when the OS needs SystemRoot.
         var root = Native.Call("system_root", NativePacket(0, ByteBuffer.Empty()), 4096, token);
         if (root.IsCancelled)
-            return Result<List<string>,string>.Cancelled("s3.cancelled");
+            return Result<void,string>.Cancelled("s3.cancelled");
         if (root.IsFailure)
-            return Result<List<string>,string>.Failure("s3.worker_environment");
+            return Result<void,string>.Failure("s3.worker_environment");
 
         string systemRoot = root.Value.bytes.DecodeUtf8();
         string steps = "PIPELANG_APPLICATION_STEPS=33554432";
         Array<string> environment = [steps, "TMPDIR=" + directory];
         if (systemRoot != "")
             environment = [steps, "SystemRoot=" + systemRoot, "TMP=" + directory, "TEMP=" + directory];
-        var tags = List<string>.Empty();
 
         foreach (TransferJob job in jobs) {
             var encoded = try TransferJobJsonCodec.EncodeOwned(job, 32768, false, token);
@@ -40,36 +44,83 @@ public Class TransferPool {
             var child = Process.Start(worker, ["s3-worker", encoded.DecodeUtf8(), path],
                 directory, environment, 1024, token);
             if (child.outcome == ManagedProcessOutcome.Cancelled)
-                return Result<List<string>,string>.Cancelled("s3.cancelled");
+                return Result<void,string>.Cancelled("s3.cancelled");
             if (child.outcome != ManagedProcessOutcome.Started)
-                return Result<List<string>,string>.Failure("s3.worker_start");
+                return Result<void,string>.Failure("s3.worker_start");
             handles.Add(child.handle);
         }
 
         foreach (int handle in handles) {
             var done = Process.ReadReady(handle, 1024, 3600000, token);
             if (done.outcome == ManagedProcessOutcome.Cancelled)
-                return Result<List<string>,string>.Cancelled("s3.cancelled");
+                return Result<void,string>.Cancelled("s3.cancelled");
             if (done.outcome != ManagedProcessOutcome.Exited || done.cleanupError != 0)
-                return Result<List<string>,string>.Failure("s3.worker_failed");
-            finished = finished + 1;
-            // Join the rest of an admitted wave before returning. A failed
-            // object cannot erase a successful sibling's durable receipt.
-            if (done.exitCode != 0) {
-                tags.Add("");
-                continue;
-            }
-
-            var bytes = try File.ReadBytes(directory + "/" + string.FromInt(tags.Count), 1024, token);
-            tags.Add(bytes.DecodeUtf8());
+                return Result<void,string>.Failure("s3.worker_failed");
+            completed.Add(done.exitCode == 0);
         }
 
-        return Result<List<string>,string>.Success(tags);
+        return Result<void,string>.Success();
     }
 
-    /// <summary>Use a private per-wave directory. Reap every started child on all exits.</summary>
-    /// <param name="jobs">Jobs to run within the pool limit.</param>
-    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <summary>Reap every admitted child. Stop can confirm an exit that the wait loop never reached.</summary>
+    private bool StopWorkers() {
+        bool clean = true;
+        for (int index = 0; index < handles.Count; index = index + 1) {
+            bool observed = index < completed.Count;
+            int grace = 5000;
+            if (observed)
+                grace = 0;
+
+            bool succeeded = false;
+            try {
+                var stopped = Process.Stop(handles.At(index), grace, 5000);
+                if (stopped.outcome != ManagedProcessOutcome.Stopped || stopped.cleanupError != 0)
+                    clean = false;
+                else
+                    succeeded = stopped.exitCode == 0 && stopped.signal == 0;
+            } catch (Error error) {
+                clean = false;
+            }
+
+            if (!observed)
+                completed.Add(succeeded);
+        }
+
+        return clean;
+    }
+
+    /// <summary>Keep one slot per admitted job even if its sibling failed or its result file is missing.</summary>
+    private Result<void,string> RunWave(List<TransferJob> jobs, CancellationToken token) {
+        bool clean = true;
+        var result = Result<void,string>.Success();
+        try {
+            result = Start(jobs, token);
+        } finally {
+            clean = StopWorkers();
+        }
+
+        foreach (bool succeeded in completed) {
+            string tag = "";
+            if (succeeded) {
+                string path = directory + "/" + string.FromInt(tags.Count);
+                var bytes = File.ReadBytes(path, 1024, CancellationToken.None);
+                if (bytes.IsSuccess)
+                    tag = bytes.Value.DecodeUtf8();
+                if (tag == "" && result.IsSuccess)
+                    result = Result<void,string>.Failure("s3.worker_result");
+            }
+            tags.Add(tag);
+        }
+
+        if (!clean)
+            return Result<void,string>.Failure("s3.worker_cleanup");
+        return result;
+    }
+
+    /// <summary>Reap every admitted child and release the private directory before returning.</summary>
+    /// <param name="jobs">Jobs in submission order, up to the pool limit.</param>
+    /// <param name="token">Stops admission and waiting. Cleanup and completed results survive cancellation.</param>
+    /// <returns>Ordered tags on success. CompletedTags retains partial results on failure.</returns>
     public Result<List<string>,string> Run(List<TransferJob> jobs, CancellationToken token) {
         if (jobs.Count < 1 || jobs.Count > 16 || handles.Count != 0)
             return Result<List<string>,string>.Failure("s3.invalid_wave");
@@ -79,34 +130,25 @@ public Class TransferPool {
             return Result<List<string>,string>.Cancelled("s3.cancelled");
         if (created.IsFailure)
             return Result<List<string>,string>.Failure("s3.worker_directory");
-        directory = created.Value.bytes.DecodeUtf8();
-        var result = RunWave(jobs, token);
+
+        var result = Result<void,string>.Success();
+        try {
+            directory = created.Value.bytes.DecodeUtf8();
+            result = RunWave(jobs, token);
+        } catch (Error error) {
+            result = Result<void,string>.Failure("s3.worker_failed");
+        }
+
+        // Blocking Native.Call is forbidden in finally. Both normal and
+        // exceptional exits above reach this single, uncancellable release.
         var removed = Native.Call("release_directory", NativePacket(created.Value.scalar, ByteBuffer.Empty()),
             0, CancellationToken.None);
         if (!removed.IsSuccess)
             return Result<List<string>,string>.Failure("s3.worker_cleanup");
-        return result;
-    }
-
-    /// <summary>Collect the current workers before admitting the next wave.</summary>
-    private Result<List<string>,string> RunWave(List<TransferJob> jobs, CancellationToken token) {
-        bool clean = true;
-        try {
-            var result = Start(jobs, token);
-            return result;
-        } finally {
-            foreach (int handle in handles) {
-                int grace = 0;
-                if (finished == 0)
-                    grace = 5000;
-                else
-                    finished = finished - 1;
-                var stopped = Process.Stop(handle, grace, 5000);
-                if (stopped.outcome != ManagedProcessOutcome.Stopped || stopped.cleanupError != 0)
-                    clean = false;
-            }
-            if (!clean)
-                throw Error("s3.worker_cleanup");
-        }
+        if (result.IsCancelled)
+            return Result<List<string>,string>.Cancelled(result.Error);
+        if (result.IsFailure)
+            return Result<List<string>,string>.Failure(result.Error);
+        return Result<List<string>,string>.Success(tags);
     }
 }

@@ -111,9 +111,7 @@ public Class SignatureV4 {
                 if (value != "" || field.value.Length == 0)
                     return Result<ClientRequest,string>.Failure("s3.duplicate_header");
                 value = field.value.DecodeUtf8();
-                if (!ObjectPlan.Header(value) || string.StartsWith(value, " ") ||
-                    string.ByteAtOr(value, string.Utf8Length(value) - 1, -1) == 32 ||
-                    string.Utf8IndexOf(value, "  ", 0) >= 0)
+                if (!ObjectPlan.SignedHeader(value))
                     return Result<ClientRequest,string>.Failure("s3.invalid_header");
                 used = used + 1;
             }

@@ -68,7 +68,9 @@ public Class ObjectCommit {
             request.headers.Add(ClientHeader("cache-control", ByteBuffer.FromUtf8(item.CacheControl)));
         var source = new FileBody(item.Source, 0, item.Size);
         var sent = try session.Exchange(request, source, item.Size, item.Sha256, token);
-        if (sent.status != 200)
+        // A transient response can hide a committed write. Verify the current
+        // generation without repeating the PUT. A definite rejection stays final.
+        if (sent.status != 200 && !SignedSession.Transient(sent.status))
             return Result<void,string>.Failure("s3.conditional_commit_failed");
 
         var head = try Current(item.Key, false, token);

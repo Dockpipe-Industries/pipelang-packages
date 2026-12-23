@@ -42,8 +42,25 @@ transfer and close it on every outcome. Pass the current receipts to
 `BulkUpload.Run`. A new generation requires full SHA-256 readback before its
 receipt is durable. A trusted receipt still requires a matching HEAD. An
 immutable conflict stops publication. Completion markers wait for payloads.
-Interrupted multipart writes attempt abort. Rerun the same plan to reconcile
-completed objects.
+If conditional multipart completion returns 412, the client confirms the
+unused upload was aborted before checking the winning object. A different
+object or an unconfirmed abort stops publication. Rerun the same plan to
+reconcile completed objects.
+
+Each plan and ledger supports **64 objects including markers**. Split larger
+plans across separate ledger identities and verify every payload group before
+publishing a shared marker. Existing ledgers above this limit fail to open.
+The limit bounds the work of replacing the file after each object. A key and
+ETag can each use 1,024 bytes, and the digest can use 64. Even at six JSON
+bytes per input byte, each entry fits in 13 KiB including the DNS origin,
+bucket and record fields. The identity and phase each allow 1,024 bytes.
+The whole checkpoint fits the same 1 MiB limit for encoding, writing and
+restoring. A failed or cancelled checkpoint leaves the prior in-memory
+receipts and phase intact.
+
+Optional content type and cache control values must be empty or printable
+ASCII without leading, trailing or repeated spaces. Dry runs apply the same
+whitespace checks as the signer.
 
 For concurrent transfers use `ParallelUpload.Run` with the selected profile,
 destination, budget and session. The host executable must dispatch the
@@ -58,10 +75,13 @@ The coordinator starts bounded waves of the current executable through
 PipeLang.Processes. Object workers and multipart workers share the configured
 request ceiling through the product of their limits. Each child receives a
 profile path and object mapping. Keep the profile private. Only the parent
-updates durable receipts. It rechecks the payloads before admitting markers.
+updates durable receipts. It checkpoints successful siblings even when a
+wave fails or is cancelled. It rechecks the payloads before admitting markers.
 A failed part prevents completion and triggers abort. Replayable requests
-retry selected transient HTTP responses up to three total attempts. Multipart
-initiation and completion are never replayed automatically.
+retry selected transient HTTP responses up to three total attempts. POSTs
+and requests with `If-Match` or `If-None-Match` are never replayed automatically.
+After a transient conditional PUT response, the client checks the remote
+generation before reporting success.
 
 `RequirePartETag` opts into a provider with the traditional single-part or
 multipart MD5 ETag convention. It requires SHA-256 metadata and the expected
@@ -72,7 +92,14 @@ policy for stores with opaque ETags. The platform provider must export
 ## Tests
 
 `StorageTests.Entry.Run` exercises request signing, dry runs, object ordering
-and rejection cases. `StorageTests.Probe.Run` is an isolated TLS fixture for
+and rejection cases. `StorageTests.WriteProof.Run` checks metadata, replay
+policy, competing writes and cancellation. Give each of `ReceiptProof`,
+`LedgerProof`, `CapacityProof` and `WaveProof` a fresh absolute file path.
+Run `CapacityProof` again with the same path and a second argument `reopen`
+to check the full ledger in a new process. `WaveProof` runs synthetic workers
+and reopens receipts after a missing result and a nonzero exit.
+
+`StorageTests.Probe.Run` is an isolated TLS fixture for
 an 8 MiB part followed by a three-byte tail, a full GET and a second HEAD.
 Use only its synthetic credentials and loopback peer. No release or registry
 credentials belong in these tests.

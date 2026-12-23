@@ -8,6 +8,9 @@ public Class ReceiptFile {
     private string path;
     private int lease;
 
+    /// <summary>Inclusive byte limit for reading and replacing a complete receipt file.</summary>
+    public static int MaximumBytes() => 1048576;
+
     /// <summary>Select the local file that stores verified transfer progress.</summary>
     /// <param name="file">Path to the local transfer receipt.</param>
     public ReceiptFile(string file) {
@@ -45,7 +48,7 @@ public Class ReceiptFile {
         if (status.Value.scalar == 0)
             return Result<ByteBuffer,string>.Success(ByteBuffer.Empty());
 
-        var bytes = try File.ReadBytes(path, 1048576, token);
+        var bytes = try File.ReadBytes(path, MaximumBytes(), token);
         if (bytes.Length == 0)
             return Result<ByteBuffer,string>.Failure("s3.empty_state");
         return Result<ByteBuffer,string>.Success(bytes);
@@ -68,7 +71,7 @@ public Class ReceiptFile {
         if (lease == 0)
             return Result<void,string>.Failure("s3.lease_required");
 
-        try File.WriteBytesAtomic(path, bytes, 1048576, token);
+        try File.WriteBytesAtomic(path, bytes, MaximumBytes(), token);
 
         var synced = Native.Call("sync_replacement", NativePacket(0, ByteBuffer.FromUtf8(path)), 0, token);
         if (synced.IsCancelled)

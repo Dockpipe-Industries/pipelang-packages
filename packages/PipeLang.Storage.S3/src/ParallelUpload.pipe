@@ -31,10 +31,14 @@ public Class ParallelUpload {
     /// <summary>Execute one group of independent uploads within the concurrency limit.</summary>
     private Result<void,string> Wave(List<TransferJob> jobs, CancellationToken token) {
         var pool = new TransferPool();
-        var tags = try pool.Run(jobs, token);
+        var result = pool.Run(jobs, token);
+        var tags = pool.CompletedTags();
         bool failed = false;
+        var checkpoint = Result<void,string>.Success();
 
-        for (int index = 0; index < jobs.Count; index = index + 1) {
+        // A cancelled wave still owes the caller durable receipts for the
+        // workers that finished. Do not let cancellation interrupt that cleanup.
+        for (int index = 0; index < tags.Count; index = index + 1) {
             if (tags.At(index) == "") {
                 failed = true;
                 continue;
@@ -42,8 +46,16 @@ public Class ParallelUpload {
 
             var item = jobs.At(index).Item;
             var receipt = VerifiedObject(origin, bucket, item.Key, item.Size, item.Sha256, tags.At(index));
-            try session.Save(receipt, token);
+            var saved = session.Save(receipt, CancellationToken.None);
+            if (checkpoint.IsSuccess && !saved.IsSuccess)
+                checkpoint = saved;
         }
+        if (!checkpoint.IsSuccess)
+            return checkpoint;
+        if (result.IsFailure)
+            return Result<void,string>.Failure(result.Error);
+        if (result.IsCancelled || token.IsCancellationRequested)
+            return Result<void,string>.Cancelled("s3.cancelled");
         if (failed)
             return Result<void,string>.Failure("s3.worker_failed");
         return Result<void,string>.Success();

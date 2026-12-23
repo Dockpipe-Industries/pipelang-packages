@@ -10,6 +10,7 @@ public Class TestSession : IObjectSession {
     public bool present = false;
     public bool conflict = false;
     public bool forbidden = false;
+    public string writeError = "";
 
     /// <summary>Check that the local bytes still match the reviewed object identity.</summary>
     /// <param name="item">Object key, source path and expected byte identity.</param>
@@ -54,6 +55,10 @@ public Class TestSession : IObjectSession {
             request.headers.At(0).value.DecodeUtf8() != "*")
             return Result<void,string>.Failure("missing create condition");
         present = true;
+        if (writeError == "s3.cancelled")
+            return Result<void,string>.Cancelled(writeError);
+        if (writeError != "")
+            return Result<void,string>.Failure(writeError);
 
         return Result<void,string>.Success();
     }

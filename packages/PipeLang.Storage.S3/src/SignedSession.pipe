@@ -66,6 +66,26 @@ public Class SignedSession : IObjectSession {
         return signer.Sign(request, clock.Value.bytes.DecodeUtf8(), digest, token);
     }
 
+    /// <summary>Recognize a response that may follow an already applied request.</summary>
+    /// <param name="status">HTTP status returned by storage.</param>
+    public static bool Transient(int status) {
+        return status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
+    }
+
+    /// <summary>Do not replay multipart POSTs or requests whose preconditions may have changed.</summary>
+    /// <param name="request">Request including the original conditional headers.</param>
+    public static bool CanReplay(ClientRequest request) {
+        if (request.method == "POST")
+            return false;
+
+        foreach (ClientHeader field in request.headers) {
+            if (field.name == "if-match" || field.name == "if-none-match")
+                return false;
+        }
+
+        return true;
+    }
+
     /// <summary>Send one exact body with bounded response storage.</summary>
     /// <param name="request">HTTP request including its origin and headers.</param>
     /// <param name="body">Body source for the outgoing request.</param>
@@ -78,14 +98,12 @@ public Class SignedSession : IObjectSession {
         string digest,
         CancellationToken token) {
         var authorized = try Authorize(request, digest, token);
-        // Only replay an idempotent request with a rewindable source. A multipart
-        // initiation or completion may have succeeded despite a server error.
+        bool replayable = CanReplay(authorized);
         for (int attempt = 0; attempt < 3; attempt = attempt + 1) {
             var sink = new MemoryBodySink();
             var response = try HttpClient.SendResolved(authorized, address, size, body, 1048576, sink, token);
             int code = response.status;
-            bool transient = code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
-            if (!transient || attempt == 2 || request.method == "POST")
+            if (!replayable || !Transient(code) || attempt == 2)
                 return Result<ClientResponse,string>.Success(ClientResponse(code, response.headers, sink.Bytes()));
 
             int delay = 100;
@@ -170,6 +188,8 @@ public Class SignedSession : IObjectSession {
 
         var file = new FileBody(item.Source, 0, item.Size);
         var response = try Exchange(request, file, item.Size, item.Sha256, token);
+        if (Transient(response.status))
+            return Result<void,string>.Failure("s3.put_unconfirmed");
         if (response.status != 200 && response.status != 412)
             return Result<void,string>.Failure("s3.put_failed");
         return Result<void,string>.Success();

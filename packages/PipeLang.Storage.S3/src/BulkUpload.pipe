@@ -116,7 +116,14 @@ public Class BulkUpload {
             write = Add(write, "x-amz-meta-sha256", item.Sha256);
             write = Add(write, "content-type", item.ContentType);
             write = Add(write, "cache-control", item.CacheControl);
-            try session.WriteObject(write, item, budget, token);
+            // The first PUT may have committed, or a competing creator may have
+            // won. Multipart reports a conflict only after confirming its abort.
+            var written = session.WriteObject(write, item, budget, token);
+            if (written.IsCancelled)
+                return written;
+            if (written.IsFailure && written.Error != "s3.precondition_failed" && written.Error != "s3.put_unconfirmed")
+                return written;
+
             head = try session.Send(probe, token);
         }
 
