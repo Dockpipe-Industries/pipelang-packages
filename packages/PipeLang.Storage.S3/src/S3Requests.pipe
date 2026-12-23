@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeServe.Client.Native;
+
+/// <summary>Build path-style S3 requests without putting credentials in URLs.</summary>
+public Class S3Requests {
+    private static bool AlphaNumeric(int value) {
+        return (value >= 97 && value <= 122) || (value >= 48 && value <= 57);
+    }
+
+    /// <summary>Require an HTTPS DNS origin without credentials, path or query.</summary>
+    /// <param name="value">Value supplied by the caller.</param>
+    /// <returns>True for a supported storage origin.</returns>
+    public static bool Origin(string value) {
+        var endpoint = ClientRoute.HttpsEndpoint(value, 0);
+        return endpoint.port != 0;
+    }
+
+    private static bool BucketLabels(string value) {
+        int size = string.Utf8Length(value);
+        if (size < 3 || size > 63)
+            return false;
+
+        int start = 0;
+
+        for (int index = start; index < size; index = index + 1) {
+            int current = string.ByteAtOr(value, index, -1);
+            if (current == 46) {
+                if (index == start || string.ByteAtOr(value, index - 1, -1) == 45)
+                    return false;
+                start = index + 1;
+            } else if (index - start >= 63 || (!AlphaNumeric(current) && (current != 45 || index == start))) {
+                return false;
+            }
+        }
+
+        return AlphaNumeric(string.ByteAtOr(value, size - 1, -1));
+    }
+
+    /// <summary>Accept DNS-compatible bucket names only.</summary>
+    /// <param name="name">Name to look up.</param>
+    /// <returns>True for an admissible bucket name.</returns>
+    public static bool Bucket(string name) {
+        return BucketLabels(name);
+    }
+
+    /// <summary>Reject ambiguous paths and encode the original UTF-8 octets once.</summary>
+    /// <param name="bucket">Destination bucket name.</param>
+    /// <param name="key">Storage object key.</param>
+    /// <returns>The encoded request path.</returns>
+    public static Result<string,string> Target(string bucket, string key) {
+        int size = string.Utf8Length(key);
+        string path = "/" + key + "/";
+        if (!Bucket(bucket) || size == 0 || size > 1024 ||
+            string.Utf8IndexOf(path, "//", 0) >= 0 || string.Utf8IndexOf(path, "/./", 0) >= 0 ||
+            string.Utf8IndexOf(path, "/../", 0) >= 0)
+            return Result<string,string>.Failure("s3.invalid_path");
+
+        string encoded = try Encode(key, true);
+        return Result<string,string>.Success("/" + bucket + "/" + encoded);
+    }
+
+    /// <summary>Percent-encode an opaque query parameter, including embedded slashes.</summary>
+    /// <param name="value">Value supplied by the caller.</param>
+    /// <returns>The escaped query value.</returns>
+    public static Result<string,string> QueryValue(string value) {
+        return Encode(value, false);
+    }
+
+    private static Result<string,string> Encode(string key, bool path) {
+        string encoded = "";
+        int size = string.Utf8Length(key);
+        string digits = "0123456789ABCDEF";
+
+        for (int index = 0; index < size; index = index + 1) {
+            int value = string.ByteAtOr(key, index, -1);
+            if (value < 32 || value == 92 || value == 127)
+                return Result<string,string>.Failure("s3.invalid_key");
+            if (AlphaNumeric(value) || (value >= 65 && value <= 90) || value == 45 ||
+                value == 46 || (path && value == 47) || value == 95 || value == 126) {
+                encoded = encoded + string.Utf8Slice(key, index, 1);
+            } else {
+                encoded = encoded + "%" + string.Utf8Slice(digits, value / 16, 1) +
+                    string.Utf8Slice(digits, value % 16, 1);
+            }
+        }
+
+        return Result<string,string>.Success(encoded);
+    }
+
+    /// <summary>Prepare a current-object probe. The client owns TLS and framing.</summary>
+    /// <param name="origin">Request origin including its scheme.</param>
+    /// <param name="bucket">Destination bucket name.</param>
+    /// <param name="key">Storage object key.</param>
+    /// <returns>A metadata request for the selected object.</returns>
+    public static Result<ClientRequest,string> Head(string origin, string bucket, string key) {
+        if (!Origin(origin))
+            return Result<ClientRequest,string>.Failure("s3.invalid_origin");
+
+        string target = try Target(bucket, key);
+        var request = new ClientRequest { origin = origin, target = target, method = "HEAD" };
+
+        return Result<ClientRequest,string>.Success(request);
+    }
+}

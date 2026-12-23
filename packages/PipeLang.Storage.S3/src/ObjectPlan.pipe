@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+/// <summary>Validate the complete plan before opening any remote connection.</summary>
+public Class ObjectPlan {
+    /// <summary>Maximum payloads and markers sharing one bounded receipt file.</summary>
+    public static int MaximumObjects() => 64;
+
+    /// <summary>Validate metadata before including it in an HTTP header.</summary>
+    /// <param name="value">Value supplied by the caller.</param>
+    /// <returns>True when the value is admissible in an HTTP header.</returns>
+    public static bool Header(string value) {
+        int size = string.Utf8Length(value);
+        if (size > 1024)
+            return false;
+
+        bool nonblank = false;
+
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            if (code < 32 || code > 126)
+                return false;
+            if (code != 32)
+                nonblank = true;
+        }
+
+        return size == 0 || nonblank;
+    }
+
+    /// <summary>Allow omitted metadata or a header that needs no whitespace normalization for signing.</summary>
+    /// <param name="value">Optional header value in its exact wire form.</param>
+    public static bool SignedHeader(string value) {
+        if (value == "")
+            return true;
+
+        return Header(value) && !string.StartsWith(value, " ") &&
+            string.ByteAtOr(value, string.Utf8Length(value) - 1, -1) != 32 &&
+            string.Utf8IndexOf(value, "  ", 0) < 0;
+    }
+
+    private static bool Digest(string value) {
+        if (string.Utf8Length(value) != 64)
+            return false;
+
+        for (int index = 0; index < 64; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            if (!(code >= 48 && code <= 57) && !(code >= 97 && code <= 102))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Validate worker limits, multipart size, keys and signed attributes.</summary>
+    /// <param name="origin">Request origin including its scheme.</param>
+    /// <param name="bucket">Destination bucket name.</param>
+    /// <param name="budget">Part size and concurrency limits for this transfer.</param>
+    /// <param name="objects">Objects in the current transfer phase.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Validate(string origin,
+        string bucket,
+        TransferBudget budget,
+        List<ObjectSpec> objects,
+        CancellationToken token) {
+        if (!S3Requests.Origin(origin) || !S3Requests.Bucket(bucket))
+            return Result<void,string>.Failure("s3.invalid_destination");
+        if (objects.Count > MaximumObjects())
+            return Result<void,string>.Failure("s3.plan_too_large");
+        if (budget.Workers < 1 || budget.Workers > 16 || budget.PartWorkers < 1 ||
+            budget.PartWorkers > 8 || budget.PartMiB < 8 || budget.PartMiB > 256 ||
+            budget.MaximumRequests > 16 || budget.Workers * budget.PartWorkers > budget.MaximumRequests)
+            return Result<void,string>.Failure("s3.invalid_request_budget");
+
+        string keys = "\n";
+        foreach (ObjectSpec item in objects) {
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("s3.cancelled");
+
+            string target = try S3Requests.Target(bucket, item.Key);
+            if (string.Utf8IndexOf(keys, "\n" + target + "\n", 0) >= 0)
+                return Result<void,string>.Failure("s3.duplicate_key");
+            keys = keys + target + "\n";
+            if (item.Source == "" || item.Size < 0 || item.Size > budget.PartMiB * 1048576 * 10000 ||
+                !Digest(item.Sha256) || !SignedHeader(item.ContentType) || !SignedHeader(item.CacheControl))
+                return Result<void,string>.Failure("s3.invalid_object");
+        }
+
+        return Result<void,string>.Success();
+    }
+}

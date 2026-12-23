@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+module StorageTests;
+
+import PipeLang.Storage.S3;
+
+public Class LedgerProof {
+    /// <summary>Fail checkpoints without a lease, retry under the lease and inspect the reopened file.</summary>
+    /// <param name="args">One fresh absolute ledger path.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        string endpoint = "https://example.org";
+        string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        var receipt = VerifiedObject(endpoint, "bucket", "payload", 3, digest, "\"tag\"");
+        var ledger = new TransferLedger(args.At(0), digest, endpoint, "bucket");
+
+        var save = ledger.Save(receipt, token);
+        var advance = ledger.Advance("published", token);
+        if (!save.IsFailure || save.Error != "s3.lease_required" || !advance.IsFailure ||
+            advance.Error != "s3.lease_required" || ledger.Objects().Count != 0 || ledger.Phase() != "planned")
+            return Result<void,string>.Failure("failed checkpoint changed memory");
+
+        try ledger.Open(token);
+        try ledger.Save(receipt, token);
+        try ledger.Save(receipt, token);
+        try ledger.Close();
+        if (ledger.Objects().Count != 1)
+            return Result<void,string>.Failure("durable receipt missing or duplicated");
+
+        var reopened = new TransferLedger(args.At(0), digest, endpoint, "bucket");
+        try reopened.Open(token);
+        try reopened.Close();
+        if (reopened.Phase() != "planned" || reopened.Objects().Count != 1 ||
+            reopened.Objects().At(0).ETag != receipt.ETag)
+            return Result<void,string>.Failure("retry did not persist the expected checkpoint");
+
+        var objects = List<ObjectSpec>.Empty();
+        for (int index = 0; index <= ObjectPlan.MaximumObjects(); index = index + 1)
+            objects.Add(ObjectSpec(string.FromInt(index), "file", 3, digest, "", "", false));
+        var budget = TransferBudget(1, 1, 1, 8);
+        var oversized = ObjectPlan.Validate(endpoint, "bucket", budget, objects, token);
+        if (!oversized.IsFailure || oversized.Error != "s3.plan_too_large")
+            return Result<void,string>.Failure("oversized plan passed preflight");
+        return Result<void,string>.Success();
+    }
+}

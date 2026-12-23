@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+module StorageTests;
+
+import PipeLang.Storage.S3;
+
+public Class ReceiptProof {
+    /// <summary>Exercise the production receipt lease and replacement on a fresh absolute path.</summary>
+    /// <param name="arguments">Argument vector passed without shell expansion.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static int Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count != 1)
+            return 8;
+
+        var writer = new ReceiptFile(arguments.At(0));
+        var competing = new ReceiptFile(arguments.At(0));
+        if (!writer.Open(token).IsSuccess)
+            return 1;
+        if (!competing.Open(token).IsFailure)
+            return 2;
+
+        var empty = writer.Read(token);
+        if (!empty.IsSuccess || empty.Value.Length != 0)
+            return 3;
+
+        var payload = ByteBuffer.FromUtf8("receipt-λ");
+        if (!writer.Replace(payload, token).IsSuccess)
+            return 4;
+        if (!writer.Close().IsSuccess || !competing.Open(token).IsSuccess)
+            return 5;
+
+        var stored = competing.Read(token);
+        if (!stored.IsSuccess || stored.Value.DecodeUtf8() != "receipt-λ")
+            return 6;
+        if (!competing.Close().IsSuccess)
+            return 7;
+        return 0;
+    }
+}

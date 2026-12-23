@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+/// <summary>Save only a generation that has passed the remote and local checks.</summary>
+public source Interface IReceiptStore {
+    /// <summary>Persist a receipt for the exact verified object generation.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    Result<void,string> Save(VerifiedObject receipt, CancellationToken token);
+}

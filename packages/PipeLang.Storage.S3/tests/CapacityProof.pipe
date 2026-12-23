@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+module StorageTests;
+
+import PipeLang.Storage.S3;
+
+public Class CapacityProof {
+    /// <summary>Reopen 64 escape-heavy 1,024-byte keys and ETags under the production read limit.</summary>
+    /// <param name="args">A fresh absolute path to write, then the same path and "reopen" in a new invocation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        string quotes = "\"";
+        for (int index = 0; index < 10; index = index + 1)
+            quotes = quotes + quotes;
+
+        string label = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz01234567890";
+        string endpoint = "https://" + label + "." + label + "." + label + "." +
+            string.Utf8Slice(label, 0, 61) + ":65535";
+        string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        if (args.Count == 1) {
+            var receipts = List<VerifiedObject>.Empty();
+            for (int index = 0; index < 64; index = index + 1) {
+                string suffix = string.FromInt(index);
+                string key = string.Utf8Slice(quotes, 0, 1024 - string.Utf8Length(suffix)) + suffix;
+                receipts.Add(VerifiedObject(endpoint, label, key, 2684354560000, digest, quotes));
+            }
+
+            var state = TransferState(1, quotes, endpoint, label, quotes, receipts);
+            var bytes = try TransferStateJsonCodec.EncodeOwned(state, ReceiptFile.MaximumBytes(), false, token);
+            return File.WriteBytesAtomic(args.At(0), bytes, ReceiptFile.MaximumBytes(), token);
+        }
+
+        if (args.Count != 2 || args.At(1) != "reopen")
+            return Result<void,string>.Failure("expected ledger path and reopen");
+        var ledger = new TransferLedger(args.At(0), quotes, endpoint, label);
+        try ledger.Open(token);
+        var extra = ledger.Save(VerifiedObject(endpoint, label, "extra", 3, digest, "\"tag\""), token);
+        try ledger.Close();
+        if (!extra.IsFailure || extra.Error != "s3.plan_too_large")
+            return Result<void,string>.Failure("ledger accepted a 65th receipt");
+        var restored = ledger.Objects();
+        if (restored.Count != 64 || restored.At(63).Key != string.Utf8Slice(quotes, 0, 1022) + "63" ||
+            restored.At(63).ETag != quotes)
+            return Result<void,string>.Failure("incomplete maximum checkpoint");
+        return Result<void,string>.Success();
+    }
+}

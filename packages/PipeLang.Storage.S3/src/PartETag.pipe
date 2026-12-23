@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+/// <summary>Compute the provider's multipart ETag from ordered binary part checksums.
+/// This value is only a transport comparison. SHA-256 remains mandatory.</summary>
+public Class PartETag {
+    /// <summary>Derive the multipart entity tag for the selected part boundaries.</summary>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="partSize">Number of bytes in each full multipart chunk.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The expected entity tag or an input failure.</returns>
+    public static Result<string,string> Compute(ObjectSpec item, int partSize, CancellationToken token) {
+        if (partSize < 8388608 || partSize > 268435456 || item.Size < 0 || item.Size > partSize * 10000)
+            return Result<string,string>.Failure("s3.invalid_part_size");
+
+        var parts = ByteBuffer.Empty();
+        int offset = 0;
+        int count = 0;
+
+        while (offset < item.Size || count == 0) {
+            var checksum = try StreamDigest.BeginChecksum(token);
+            int size = item.Size - offset;
+            if (size > partSize)
+                size = partSize;
+            var source = new FileBody(item.Source, offset, size);
+            int position = 0;
+
+            while (position < size) {
+                int chunk = size - position;
+                if (chunk > 65536)
+                    chunk = 65536;
+                var bytes = try source.Read(position, chunk, token);
+                try checksum.Write(bytes, token);
+                position = position + chunk;
+            }
+
+            var part = try checksum.FinishChecksum(token);
+            parts.Append(part);
+            count = count + 1;
+            offset = offset + size;
+        }
+        if (item.Size < partSize)
+            return Result<string,string>.Success("\"" + SignatureV4.Hex(parts) + "\"");
+
+        var combined = try StreamDigest.BeginChecksum(token);
+        try combined.Write(parts, token);
+
+        var digest = try combined.FinishChecksum(token);
+
+        return Result<string,string>.Success("\"" + SignatureV4.Hex(digest) + "-" + string.FromInt(count) + "\"");
+    }
+}

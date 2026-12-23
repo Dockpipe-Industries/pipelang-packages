@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+/// <summary>Limit total parallel requests, including multipart workers.</summary>
+public Record TransferBudget {
+    public int Workers;
+    public int PartWorkers;
+    public int MaximumRequests;
+    public int PartMiB;
+}

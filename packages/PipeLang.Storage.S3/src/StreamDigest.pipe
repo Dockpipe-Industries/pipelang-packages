@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeLang.Native;
+import PipeServe.Client.Native;
+
+/// <summary>Incremental, invocation-owned SHA-256 sink for bounded transfer chunks.</summary>
+public Class StreamDigest : IHttpBodySink {
+    private int ticket;
+    public int length = 0;
+
+    private StreamDigest(int handle) {
+        ticket = handle;
+    }
+
+    /// <summary>Start a fresh digest before consuming payload blocks.</summary>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A digest state ready to receive payload blocks.</returns>
+    public static Result<StreamDigest,string> Begin(CancellationToken token) {
+        var opened = Native.Call("digest_begin", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (opened.IsCancelled)
+            return Result<StreamDigest,string>.Cancelled("s3.cancelled");
+        if (opened.IsFailure)
+            return Result<StreamDigest,string>.Failure("s3.digest_unavailable");
+        return Result<StreamDigest,string>.Success(new StreamDigest(opened.Value.scalar));
+    }
+
+    /// <summary>Add the next block to the active digest in stream order.</summary>
+    /// <param name="bytes">Payload bytes in stream order.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> Write(ByteBuffer bytes, CancellationToken token) {
+        var updated = Native.Call("digest_update", NativePacket(ticket, bytes), 0, token);
+        if (updated.IsCancelled)
+            return Result<void,string>.Cancelled("s3.cancelled");
+        if (updated.IsFailure)
+            return Result<void,string>.Failure("s3.digest_failed");
+        length = length + bytes.Length;
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Finalize the digest and release its provider state.</summary>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The completed payload hash.</returns>
+    public Result<string,string> Finish(CancellationToken token) {
+        var completed = Native.Call("digest_finish", NativePacket(ticket, ByteBuffer.Empty()), 32, token);
+        if (completed.IsCancelled)
+            return Result<string,string>.Cancelled("s3.cancelled");
+        if (completed.IsFailure || completed.Value.bytes.Length != 32)
+            return Result<string,string>.Failure("s3.digest_failed");
+        return Result<string,string>.Success(SignatureV4.Hex(completed.Value.bytes));
+    }
+
+    /// <summary>Open the legacy provider checksum explicitly, independently of SHA-256.</summary>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A checksum state ready for streaming input.</returns>
+    public static Result<StreamDigest,string> BeginChecksum(CancellationToken token) {
+        var opened = Native.Call("checksum_md5_begin", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (opened.IsCancelled)
+            return Result<StreamDigest,string>.Cancelled("s3.cancelled");
+        if (opened.IsFailure)
+            return Result<StreamDigest,string>.Failure("s3.checksum_unavailable");
+        return Result<StreamDigest,string>.Success(new StreamDigest(opened.Value.scalar));
+    }
+
+    /// <summary>Return raw checksum bytes for the multipart aggregate.</summary>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The final checksum bytes.</returns>
+    public Result<ByteBuffer,string> FinishChecksum(CancellationToken token) {
+        var completed = Native.Call("digest_finish", NativePacket(ticket, ByteBuffer.Empty()), 16, token);
+        if (completed.IsCancelled)
+            return Result<ByteBuffer,string>.Cancelled("s3.cancelled");
+        if (completed.IsFailure || completed.Value.bytes.Length != 16)
+            return Result<ByteBuffer,string>.Failure("s3.checksum_failed");
+        return Result<ByteBuffer,string>.Success(completed.Value.bytes);
+    }
+}

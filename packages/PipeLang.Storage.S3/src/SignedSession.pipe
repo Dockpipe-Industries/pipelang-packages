@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeLang.Native;
+import PipeServe.Client.Native;
+
+/// <summary>Send signed file transfers to one fixed authority and bucket.</summary>
+public Class SignedSession : IObjectSession {
+    public string Profile = "";
+    public string BucketName = "";
+    public int PartWorkers = 1;
+    private string origin;
+    private string bucket;
+    private int address;
+    private ClientTlsIdentity identity;
+    private SignatureV4 signer;
+    private IReceiptStore receipts;
+
+    /// <summary>Bind a single storage destination, network route and receipt store to the signer.</summary>
+    /// <param name="endpoint">HTTPS origin of the storage service.</param>
+    /// <param name="name">Destination bucket.</param>
+    /// <param name="route">Resolved IPv4 address used for the connection.</param>
+    /// <param name="tls">TLS configuration for the connection.</param>
+    /// <param name="credentials">Signer scoped to the destination.</param>
+    /// <param name="store">Receipt store for verified writes.</param>
+    public SignedSession(string endpoint,
+        string name,
+        int route,
+        ClientTlsIdentity tls,
+        SignatureV4 credentials,
+        IReceiptStore store) {
+        origin = endpoint;
+        bucket = name;
+        BucketName = name;
+        address = route;
+        identity = tls;
+        signer = credentials;
+        receipts = store;
+    }
+
+    /// <summary>Reject requests outside the configured bucket before signing.</summary>
+    private Result<ClientRequest,string> Authorize(ClientRequest request,
+        string digest,
+        CancellationToken token) {
+        if (request.origin != origin || !S3Requests.Bucket(bucket) ||
+            !string.StartsWith(request.target, "/" + bucket + "/"))
+            return Result<ClientRequest,string>.Failure("s3.wrong_destination");
+
+        var clock = Native.Call("utc_basic", NativePacket(0, ByteBuffer.Empty()), 16, token);
+        if (clock.IsCancelled)
+            return Result<ClientRequest,string>.Cancelled("s3.cancelled");
+        if (clock.IsFailure)
+            return Result<ClientRequest,string>.Failure("s3.clock_failed");
+        request.tls = identity;
+        request.timeoutMilliseconds = 60000;
+
+        return signer.Sign(request, clock.Value.bytes.DecodeUtf8(), digest, token);
+    }
+
+    /// <summary>Recognize a response that may follow an already applied request.</summary>
+    /// <param name="status">HTTP status returned by storage.</param>
+    public static bool Transient(int status) {
+        return status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
+    }
+
+    /// <summary>Do not replay multipart POSTs or requests whose preconditions may have changed.</summary>
+    /// <param name="request">Request including the original conditional headers.</param>
+    public static bool CanReplay(ClientRequest request) {
+        if (request.method == "POST")
+            return false;
+
+        foreach (ClientHeader field in request.headers) {
+            if (field.name == "if-match" || field.name == "if-none-match")
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Send one exact body with bounded response storage.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="body">Body source for the outgoing request.</param>
+    /// <param name="size">Size in bytes.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<ClientResponse,string> Exchange(ClientRequest request,
+        IHttpBodySource body,
+        int size,
+        string digest,
+        CancellationToken token) {
+        var authorized = try Authorize(request, digest, token);
+        bool replayable = CanReplay(authorized);
+        for (int attempt = 0; attempt < 3; attempt = attempt + 1) {
+            var sink = new MemoryBodySink();
+            var response = try HttpClient.SendResolved(authorized, address, size, body, 1048576, sink, token);
+            int code = response.status;
+            if (!replayable || !Transient(code) || attempt == 2)
+                return Result<ClientResponse,string>.Success(ClientResponse(code, response.headers, sink.Bytes()));
+
+            int delay = 100;
+            if (attempt == 1)
+                delay = 400;
+            var pause = Native.Call("wait_milliseconds", NativePacket(delay, ByteBuffer.Empty()), 0, token);
+            if (pause.IsCancelled)
+                return Result<ClientResponse,string>.Cancelled("s3.cancelled");
+            if (!pause.IsSuccess)
+                return Result<ClientResponse,string>.Failure("s3.retry_interrupted");
+        }
+
+        return Result<ClientResponse,string>.Failure("s3.retry_exhausted");
+    }
+
+    /// <summary>Submit the final request through the configured transport.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The response or the transport failure.</returns>
+    public Result<ClientResponse,string> Send(ClientRequest request, CancellationToken token) {
+        var hash = try StreamDigest.Begin(token);
+        try hash.Write(request.body, token);
+        string digest = try hash.Finish(token);
+        var source = new MemoryBodySource(request.body);
+        int size = request.body.Length;
+        request.body = ByteBuffer.Empty();
+
+        return Exchange(request, source, size, digest, token);
+    }
+
+    /// <summary>Verify the downloaded object against its expected byte count and digest.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> VerifyBody(ClientRequest request,
+        ObjectSpec item,
+        CancellationToken token) {
+        var empty = try StreamDigest.Begin(token);
+        string digest = try empty.Finish(token);
+        var authorized = try Authorize(request, digest, token);
+        var source = new MemoryBodySource(ByteBuffer.Empty());
+        var sink = try StreamDigest.Begin(token);
+        var response = try HttpClient.SendResolved(authorized, address, 0, source, item.Size, sink, token);
+        string result = try sink.Finish(token);
+        if (response.status != 200 || sink.length != item.Size || result != item.Sha256)
+            return Result<void,string>.Failure("s3.remote_digest_mismatch");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Check that the local bytes still match the reviewed object identity.</summary>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> CheckSource(ObjectSpec item, CancellationToken token) {
+        var file = new FileBody(item.Source, 0, item.Size);
+        string digest = try file.Digest(token);
+        var tail = Native.Call("read_range", NativePacket(item.Size, ByteBuffer.FromUtf8(item.Source)), 1, token);
+        if (tail.IsCancelled)
+            return Result<void,string>.Cancelled("s3.cancelled");
+        if (tail.IsFailure || tail.Value.bytes.Length != 0 || digest != item.Sha256)
+            return Result<void,string>.Failure("s3.source_changed");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Transfer the reviewed object within the shared request budget.</summary>
+    /// <param name="request">HTTP request including its origin and headers.</param>
+    /// <param name="item">Object key, source path and expected byte identity.</param>
+    /// <param name="budget">Part size and concurrency limits for this transfer.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> WriteObject(ClientRequest request,
+        ObjectSpec item,
+        TransferBudget budget,
+        CancellationToken token) {
+        int partSize = budget.PartMiB * 1048576;
+        if (item.Size >= partSize) {
+            if (budget.PartWorkers > 1 && Profile == "")
+                return Result<void,string>.Failure("s3.missing_worker_profile");
+            PartWorkers = budget.PartWorkers;
+            var upload = new MultipartUpload(this);
+
+            return upload.Write(request, item, partSize, token);
+        }
+
+        var file = new FileBody(item.Source, 0, item.Size);
+        var response = try Exchange(request, file, item.Size, item.Sha256, token);
+        if (Transient(response.status))
+            return Result<void,string>.Failure("s3.put_unconfirmed");
+        if (response.status != 200 && response.status != 412)
+            return Result<void,string>.Failure("s3.put_failed");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Persist a receipt for the exact verified object generation.</summary>
+    /// <param name="receipt">Verified release or transfer record.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
+        return receipts.Save(receipt, token);
+    }
+}

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeServe.Client;
+import PipeLang.Native;
+import PipeServe.Client.Native;
+
+/// <summary>Read a bounded window without loading the complete artifact.</summary>
+public Class FileBody : IHttpBodySource {
+    private string path;
+    private int start;
+    private int length;
+
+    /// <summary>Expose a bounded file range as a replayable request body.</summary>
+    /// <param name="file">File selected for this operation.</param>
+    /// <param name="offset">Starting byte offset.</param>
+    /// <param name="bytes">Length of the selected file range.</param>
+    public FileBody(string file, int offset, int bytes) {
+        path = file;
+        start = offset;
+        length = bytes;
+    }
+
+    /// <summary>Read a block relative to the beginning of the selected file range.</summary>
+    /// <param name="offset">Starting byte offset.</param>
+    /// <param name="maximum">Maximum bytes requested in this call.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The requested body bytes or an input error.</returns>
+    public Result<ByteBuffer,string> Read(int offset, int maximum, CancellationToken token) {
+        if (offset < 0 || maximum < 1 || maximum > 1048576 || offset > length - maximum)
+            return Result<ByteBuffer,string>.Failure("s3.invalid_window");
+
+        var read = Native.Call("read_range", NativePacket(start + offset, ByteBuffer.FromUtf8(path)), maximum, token);
+        if (read.IsCancelled)
+            return Result<ByteBuffer,string>.Cancelled("s3.cancelled");
+        if (read.IsFailure || read.Value.bytes.Length != maximum)
+            return Result<ByteBuffer,string>.Failure("s3.short_read");
+        return Result<ByteBuffer,string>.Success(read.Value.bytes);
+    }
+
+    /// <summary>Hash the selected file range in bounded blocks.</summary>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The payload digest used for request signing.</returns>
+    public Result<string,string> Digest(CancellationToken token) {
+        var sink = try StreamDigest.Begin(token);
+        int position = 0;
+        while (position < length) {
+            int count = length - position;
+            if (count > 65536)
+                count = 65536;
+            var data = try Read(position, count, token);
+            try sink.Write(data, token);
+            position = position + count;
+        }
+
+        return sink.Finish(token);
+    }
+}

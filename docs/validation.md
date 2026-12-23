@@ -15,6 +15,12 @@ Check each package against [the layout](../packages/README.md). CI checks
 for links, embedded dependencies, case collisions, missing files and invalid
 manifest JSON. It verifies the pinned SDK release, platform archive and
 installed manifest before checking entries under each package's `src/`.
+For PipeLang.Storage.S3, CI checks out PipeServe at an exact commit and
+stages both client libraries from Git blobs to preserve their original bytes.
+The SDK verifies the descriptor digests and resolves every entry with the
+manifest's SDK imports. The standalone compiler checks each distinct closure
+using the SDK index and the native model analysis protocol. This exercises
+owned JSON codecs without loading a provider or connecting to object storage.
 Use the same commands from [the platform job](../.github/workflows/ci-platform.yml)
 for local qualification. Add installed consumer tests with the first package.
 The manual source archive workflow runs qualification first. It never publishes.

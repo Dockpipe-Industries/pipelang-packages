@@ -1,0 +1,44 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "package": {
+    "name": "PipeLang.Storage.S3",
+    "version": "0.1.0",
+    "description": "S3-compatible object storage over PipeServe.Client.",
+    "authors": [
+      "PipeLang contributors"
+    ],
+    "license": "Apache-2.0",
+    "repository": "https://github.com/Dockpipe-Industries/pipelang-packages",
+    "homepage": "https://pipelang.dev",
+    "keywords": [
+      "s3",
+      "storage"
+    ],
+    "readme": "README.md"
+  },
+  "registry": "pipelang-production",
+  "sdk_sha256": "aa63dd0af9b5f61091b242c70714ea5a5e2274eba0aa2910ca146cb74bfd4632",
+  "dependencies": [
+    "PipeServe.Client@0.1.0",
+    "PipeServe.Client.Native@0.1.0"
+  ],
+  "publishers": [
+    {
+      "name": "PipeServe.Client",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "PipeServe.Client.Native",
+      "publisher": "pipelang"
+    }
+  ],
+  "sdk_imports": {
+    "libraries": [
+      "PipeLang.Json",
+      "PipeLang.Native",
+      "PipeLang.Networking",
+      "PipeLang.Processes",
+      "PipeLang.Tls"
+    ]
+  }
+}

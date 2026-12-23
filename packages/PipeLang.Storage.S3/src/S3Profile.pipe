@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLang.Storage.S3;
+
+import PipeLang.Json;
+
+/// <summary>Load a provider profile privately mounted by the invoking workflow.</summary>
+public json(snake_case) Record S3Profile {
+    public string Endpoint;
+    public string Bucket;
+    public string Region;
+    public string AuthorityFile;
+    public string AccessKey;
+    public string SecretKey;
+}
