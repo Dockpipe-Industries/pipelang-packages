@@ -1,5 +1,8 @@
 # PipeLang Packages
 
+Start with [the task index](docs/agents/index.yaml). Read every matching route.
+These instructions apply to every route.
+
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and the affected package's README first.
 Use [the validation guide](docs/validation.md) for local and CI checks.
 
