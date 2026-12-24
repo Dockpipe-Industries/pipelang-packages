@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module LearningTests;
+
+import PipeLang.Learning;
+
+/// <summary>Exercise count validation and estimation as a standalone consumer.</summary>
+public Class RateCases {
+    /// <summary>Verify merged rates and reject empty, inconsistent and excessive counts.</summary>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var counts = try Rates.Merge(BinaryRate(1, 2), BinaryRate(1, 1));
+        int estimate = try Rates.Estimate(counts);
+        var invalid = Rates.Estimate(BinaryRate(2, 1));
+        var unknown = Rates.Estimate(BinaryRate(0, 0));
+        var overflow = Rates.Merge(BinaryRate(0, 200000), BinaryRate(0, 1));
+        if (estimate != 6000 || !invalid.IsFailure || !unknown.IsFailure || !overflow.IsFailure)
+            return Result<void,string>.Failure("learning.rate_test");
+        return Result<void,string>.Success();
+    }
+}

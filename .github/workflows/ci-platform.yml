@@ -139,19 +139,29 @@ jobs:
               continue
             fi
             index=$((index + 1))
+            libraries="$work/s3.json"
             if [[ "$root" != packages/PipeLang.Storage.S3 ]]; then
-              "$sdk/bin/pipelang-sdk-tool" model-bindings \
-                --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
-                --model-compiler "$compiler" --project-root "$PWD/$root" \
-                --entry "$entry" --namespace packages --output-directory "$work/check-$index"
-              continue
+              if jq -e '.sdk_imports.libraries | length == 0' "$root/pipelang.json" >/dev/null; then
+                "$sdk/bin/pipelang-sdk-tool" model-bindings \
+                  --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
+                  --model-compiler "$compiler" --project-root "$PWD/$root" \
+                  --entry "$entry" --namespace packages --output-directory "$work/check-$index"
+                continue
+              fi
+              libraries="$work/imports.json"
+              jq --arg digest "$digest" '
+                {
+                  protocol: "pipelang.source-library-references.v1",
+                  libraries: [.sdk_imports.libraries[] | {sdk_library: ., sdk_manifest_sha256: $digest}]
+                }
+              ' "$root/pipelang.json" > "$libraries"
             fi
 
             # Standalone applications have owned JSON codecs. Resolve every
             # entry through the SDK and check each distinct module closure.
             "$sdk/bin/pipelang-sdk-tool" project-info \
               --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
-              --source-libraries "$work/s3.json" --project-root "$PWD/$root" \
+              --source-libraries "$libraries" --project-root "$PWD/$root" \
               --entry "$entry" > "$work/info.json"
             jq -e '.project | {entry, closure_sources, index, source_libraries}' \
               "$work/info.json" > "$work/closure.json"
