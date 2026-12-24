@@ -26,11 +26,29 @@ for local qualification. Add installed consumer tests with the first package.
 The manual source archive workflow runs qualification first. It never publishes.
 
 Linux and Windows run on x64 and ARM64. macOS runs on ARM64 with Intel on
-staging and master. The M6 group accepts a pinned workflow revision for
-trusted events. Forks and dev pushes use hosted runners. Required checks are
+staging and master. The ARM64 job uses hosted macOS until the updated
+SDK import check is approved for the M6 runner group. Required checks are
 `test`, `test-windows`, `PipeLang source policy` and `CodeQL (Actions)`.
 
 The required source policy also checks the [agent index](agents/index.yaml).
 Use schema 1, unique task names and a nonempty list of tracked Markdown files
 per task. Paths start at the repository root. Keep AGENTS.md linked to the
 index. Reviewers still check the meaning and completeness of each route.
+
+## Reviewer libraries
+
+The platform job checks PipeLang.Analysis using the JSON library from
+each platform's pinned SDK. PipeLang.Learning has no imports and uses
+the standalone model check. The two packages have no registry dependencies.
+Their manifests pin the Linux x64 SDK used for production packaging.
+Use the verified SDK from `sdk-dev-897107e70cc989539db9467b59b09bbaae5a8f0b`
+for `pipelang package pack --publisher pipelang` in a clean copy of each
+package. CI checks source compatibility separately with its platform SDKs.
+The 0.1.0 releases are immutable. Use a new version for changes.
+
+For native Linux x64 consumer tests, stage each package's tests in the
+source directory of an empty project. Reference the package's library.json
+by digest and add its declared SDK imports. Build the entry named in the
+package README and run it with no arguments. Run outside the producer
+checkout with the SDK and link inputs supplied explicitly. The platform
+source checks do not execute these native tests.
