@@ -26,8 +26,8 @@ for local qualification. Add installed consumer tests with the first package.
 The manual source archive workflow runs qualification first. It never publishes.
 
 Linux and Windows run on x64 and ARM64. macOS runs on ARM64 with Intel on
-staging and master. The M6 group accepts a pinned workflow revision for
-trusted events. Forks and dev pushes use hosted runners. Required checks are
+staging and master. The ARM64 job uses hosted macOS until the updated
+SDK import check is approved for the M6 runner group. Required checks are
 `test`, `test-windows`, `PipeLang source policy` and `CodeQL (Actions)`.
 
 The required source policy also checks the [agent index](agents/index.yaml).
