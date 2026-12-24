@@ -34,3 +34,17 @@ The required source policy also checks the [agent index](agents/index.yaml).
 Use schema 1, unique task names and a nonempty list of tracked Markdown files
 per task. Paths start at the repository root. Keep AGENTS.md linked to the
 index. Reviewers still check the meaning and completeness of each route.
+
+## Reviewer libraries
+
+The platform job checks PipeLang.Analysis using the JSON library from
+each platform's pinned SDK. PipeLang.Learning has no imports and uses
+the standalone model check. The two packages have no registry dependencies.
+Their manifests identify the Linux x64 SDK used for qualification.
+
+For native Linux x64 consumer tests, stage each package's tests in the
+source directory of an empty project. Reference the package's library.json
+by digest and add its declared SDK imports. Build the entry named in the
+package README and run it with no arguments. Run outside the producer
+checkout with the SDK and link inputs supplied explicitly. The platform
+source checks do not execute these native tests.
