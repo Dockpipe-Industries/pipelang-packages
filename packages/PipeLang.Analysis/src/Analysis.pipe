@@ -5,6 +5,8 @@ import PipeLang.Json;
 
 /// <summary>Provider-independent selection over canonical workspace locations.</summary>
 public Class Analysis {
+    private const int MaximumSeenBytes = 262144;
+
     /// <summary>Check workspace-relative paths and nonnegative positions.</summary>
     public static bool Valid(Location point) {
         return ValidAfter(point, "");
@@ -33,7 +35,7 @@ public Class Analysis {
     /// <summary>Keep the first matching occurrence. A duplicate at the limit does not truncate the result.</summary>
     public static Result<Matches,string> Select(Query request, CancellationToken token) {
         if (request.Version != 1 || request.Limit < 1 || request.Limit > 100 || request.Items.Count > 32 ||
-            request.Count < 0 || request.Count > request.Limit || string.Utf8Length(request.Seen) > 262144)
+            request.Count < 0 || request.Count > request.Limit || string.Utf8Length(request.Seen) > MaximumSeenBytes)
             return Result<Matches,string>.Failure("analysis.invalid_query");
         var indices = List<int>.Empty();
         bool truncated = request.Truncated;
@@ -102,7 +104,10 @@ public Class Analysis {
             }
             if (match >= 0)
                 continue;
-            if (indices.Count + request.Count == request.Limit) {
+            // Keep every successful continuation admissible on the next call.
+            // Include both delimiters and count encoded bytes, not UTF-16 positions.
+            if (indices.Count + request.Count == request.Limit ||
+                history.Length + accepted.Length + needle.Length > MaximumSeenBytes) {
                 truncated = true;
                 full = true;
                 break;

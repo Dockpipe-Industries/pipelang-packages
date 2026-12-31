@@ -5,8 +5,42 @@ import PipeLang.Analysis;
 
 /// <summary>Exercise location selection and snapshot boundaries without a language server.</summary>
 public Class AnalysisCases {
+    /// <summary>Replay a bounded continuation after three batches of long file names.</summary>
+    private static Result<void,string> CheckContinuation(CancellationToken token) {
+        string part = "é";
+        for (int index = 0; index < 10; index = index + 1)
+            part = part + part;
+        string path = "src/${part}${string.Utf8Slice(part, 0, 1024)}.pipe";
+
+        string seen = "";
+        int count = 0;
+        for (int batch = 0; batch < 3; batch = batch + 1) {
+            var items = List<Candidate>.Empty();
+            for (int line = 0; line < 32; line = line + 1)
+                items.Add(Candidate(Location(0, path, batch * 32 + line), "", 0));
+            var result = try Analysis.Select(Query(1, 100, false, false, "", false, items, seen, count), token);
+            if (string.Utf8Length(result.Seen) > 262144)
+                return Result<void,string>.Failure("analysis.oversized_continuation");
+            if (batch < 2 && (result.Full || result.Truncated || result.Indices.Count != 32))
+                return Result<void,string>.Failure("analysis.premature_limit");
+            if (batch == 2 && (!result.Full || !result.Truncated || result.Indices.Count == 0 ||
+                result.Indices.Count == 32))
+                return Result<void,string>.Failure("analysis.unreported_limit");
+            count = count + result.Indices.Count;
+            seen = result.Seen;
+        }
+
+        var replay = List<Candidate>.Empty();
+        replay.Add(Candidate(Location(0, path, 0), "", 0));
+        var duplicate = try Analysis.Select(Query(1, 100, false, false, "", true, replay, seen, count), token);
+        if (duplicate.Full || !duplicate.Truncated || duplicate.Indices.Count != 0 || duplicate.Seen != seen)
+            return Result<void,string>.Failure("analysis.duplicate_consumed_space");
+        return Result<void,string>.Success();
+    }
+
     /// <summary>Check duplicates, invalid paths and stale or incomplete evidence.</summary>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        try CheckContinuation(token);
         var point = Location(2, "src/example.pipe", 3);
         var points = List<Location>.Empty();
         points.Add(point);

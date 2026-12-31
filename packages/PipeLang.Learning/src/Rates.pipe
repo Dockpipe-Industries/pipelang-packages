@@ -7,12 +7,19 @@ public Class Rates {
         return counts.Positive >= 0 && counts.Positive <= counts.Total && counts.Total <= 200000;
     }
 
+    /// <summary>Combine disjoint observations from the same category.</summary>
+    /// <param name="first">Counts from the first shard.</param>
+    /// <param name="second">Counts from a shard with no observations in common with the first.</param>
+    /// <returns>Summed counts, or learning.invalid_counts for invalid inputs or more than 200,000 observations.</returns>
     public static Result<BinaryRate,string> Merge(BinaryRate first, BinaryRate second) {
         if (!Valid(first) || !Valid(second) || first.Total + second.Total > 200000)
             return Result<BinaryRate,string>.Failure("learning.invalid_counts");
         return Result<BinaryRate,string>.Success(BinaryRate(first.Positive + second.Positive, first.Total + second.Total));
     }
 
+    /// <summary>Estimate a smoothed frequency in basis points.</summary>
+    /// <param name="counts">Observed positives and total for one category.</param>
+    /// <returns>The estimate, or learning.unobserved_category for empty or invalid counts.</returns>
     public static Result<int,string> Estimate(BinaryRate counts) {
         if (!Valid(counts) || counts.Total == 0)
             return Result<int,string>.Failure("learning.unobserved_category");
