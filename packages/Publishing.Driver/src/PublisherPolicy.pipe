@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Driver;
+
+import PipeLang.Json;
+
+/// <summary>Consumer-owned, credential-free publisher expectations and observed GitHub configuration.</summary>
+public json(snake_case) Record PublisherPolicy {
+    public string ecosystem;
+    public string identity;
+    public string status;
+    public string owner;
+    public string pattern;
+    public string repository;
+    public string workflow;
+    public string environment;
+    public bool workflow_seen;
+    public bool environment_seen;
+    public string requirement;
+}
+
+public json(snake_case) Record PublisherInventory {
+    public int schema;
+    public List<PublisherPolicy> policies;
+}
+
+public json(snake_case) Record PublisherAssessment {
+    public PublisherPolicy policy;
+    public List<string> findings;
+    public bool published;
+}
+
+public json(snake_case) Record PublisherAudit {
+    public int schema;
+    public List<PublisherAssessment> assessments;
+    public bool published;
+}

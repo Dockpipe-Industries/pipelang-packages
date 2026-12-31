@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Go;
+
+import PipeLang.Json;
+
+/// <summary>Bind an import path and consumer version to the repository tag.</summary>
+public json(snake_case) Record ModuleRelease {
+    public string ModulePath;
+    public string Directory;
+    public string Tag;
+    public string PreviousTag;
+    public string Consumer;
+}

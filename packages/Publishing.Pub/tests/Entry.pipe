@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+module PubTests;
+
+import PipeLang.Json;
+import Publishing.Core;
+import Publishing.Pub;
+
+public Class Entry {
+    /// <summary>Check local Pub metadata, version transitions and rejection paths.</summary>
+    /// <param name="args">No arguments are required.</param>
+    /// <param name="token">Supply a cancelled token to exercise cancellation propagation.</param>
+    public static Result<void,string> Main(Array<string> args, CancellationToken token) {
+        var selection = List<string>.Empty();
+        var request = ReleaseRequest(1, "pub", "create", "sample_reports", "1.10.0", "",
+            "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
+            "/projects/sample_reports", "", "", "", "", selection);
+        if (token.IsCancellationRequested) {
+            if (!PubPublisher.Prepare(request, token).IsCancelled)
+                return Result<void,string>.Failure("cancellation lost");
+            return Result<void,string>.Success();
+        }
+
+        var created = try PubPublisher.Prepare(request, token);
+        if (created.files.Count != 1 || created.steps.Count == 0 || created.authentication == "")
+            return Result<void,string>.Failure("incomplete release plan");
+        var candidate = created.files.At(0);
+        if (candidate.path != "pubspec.yaml")
+            return Result<void,string>.Failure("unexpected metadata file");
+        var spec = try PubSpecJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(candidate.content),
+            new JsonReadLimits { inputBytes = 65536 }, true, token);
+        if (spec.name != request.name || spec.version != request.version ||
+            spec.description != request.description || spec.publish_to != "none" ||
+            spec.environment.sdk != ">=3.0.0 <4.0.0")
+            return Result<void,string>.Failure("wrong Dart package metadata");
+
+        request.action = "update";
+        request.previous = "1.9.0";
+        var updated = try PubPublisher.Prepare(request, token);
+        if (string.Utf8IndexOf(updated.steps.At(0), request.previous, 0) < 0)
+            return Result<void,string>.Failure("missing previous version");
+        request.previous = request.version;
+        if (!PubPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("version reuse accepted");
+
+        request.previous = "1.9.0";
+        request.name = "bad/name";
+        if (!PubPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("invalid package name accepted");
+        request.name = "sample_reports";
+        request.name = "class";
+        if (!PubPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("reserved Dart keyword accepted");
+        request.name = "bad__name";
+        if (!PubPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("empty name component accepted");
+        return Result<void,string>.Success();
+    }
+}

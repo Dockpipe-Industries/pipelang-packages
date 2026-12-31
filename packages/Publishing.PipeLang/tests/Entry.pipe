@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+module PipeLangTests;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+import Publishing.Core;
+import Publishing.PipeLang;
+
+public Class Entry {
+    private static ReleaseRequest Fixture() {
+        var files = List<string>.Empty();
+        files.Add("CampaignPolicy.pipe");
+        files.Add("Report.pipe");
+        files.Add("Thermal.pipe");
+        return ReleaseRequest(1, "pipelang", "create", "TestPipe.Sdk", "0.1.0", "",
+            "https://example.org/testpipe", "Thermal Ω", "Apache-2.0", "/fixture",
+            "", "", "", "pipelang", files);
+    }
+
+    /// <summary>Check metadata, source selection and release transitions. Optionally pack a staged SDK.</summary>
+    /// <param name="args">Optional absolute package CLI and disposable project containing the selected sources.</param>
+    /// <param name="token">Cancels all preparation. A cancelled test token must propagate through Prepare.</param>
+    /// <returns>Failure for any unexpected plan or successful admission of invalid data.</returns>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var request = Fixture();
+        var prepared = PipeLangPublisher.Prepare(request, token);
+        if (token.IsCancellationRequested && !prepared.IsCancelled)
+            return Result<void,string>.Failure("lost cancellation");
+        var plan = try prepared;
+        if (plan.files.Count != 2 || plan.files.At(0).path != "README.md" ||
+            plan.files.At(1).path != "release.json" || plan.destination != "pipelang-production")
+            return Result<void,string>.Failure("unexpected release files");
+
+        var bytes = ByteBuffer.FromUtf8(plan.files.At(1).content);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var metadata = try ReleaseContractJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (metadata.Protocol != "pipelang.release-metadata.v1" || metadata.Package.Name != request.name ||
+            metadata.Package.Description != request.description || metadata.Package.Version != request.version ||
+            metadata.ReadmeText != plan.files.At(0).content || metadata.Package.Authors.At(0) != request.scope)
+            return Result<void,string>.Failure("unexpected package metadata");
+
+        request.action = "update";
+        request.previous = "0.1.0";
+        if (!PipeLangPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted immutable version");
+        request.version = "0.2.0";
+        var update = try PipeLangPublisher.Prepare(request, token);
+        if (update.files.At(1).content == plan.files.At(1).content)
+            return Result<void,string>.Failure("update omitted version");
+
+        request.files.Add("report.pipe");
+        if (!PipeLangPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted case alias");
+        request = Fixture();
+        request.files.Add("../Other.pipe");
+        if (!PipeLangPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted traversal");
+        request = Fixture();
+        request.files.Add("private.pem");
+        if (!PipeLangPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted non-source input");
+        request = Fixture();
+        request.scope = "-publisher";
+        if (!PipeLangPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted invalid publisher");
+
+        if (args.Count == 0)
+            return Result<void,string>.Success();
+        if (args.Count != 2)
+            return Result<void,string>.Failure("expected a package client and staging directory");
+        request = Fixture();
+        request.source = args.At(1) + "/src";
+        try PipeLangPublisher.Pack(request, args.At(0), args.At(1), token);
+        if (!PipeLangPublisher.Pack(request, args.At(0), args.At(1), token).IsFailure)
+            return Result<void,string>.Failure("reused an existing project");
+        return Result<void,string>.Success();
+    }
+}

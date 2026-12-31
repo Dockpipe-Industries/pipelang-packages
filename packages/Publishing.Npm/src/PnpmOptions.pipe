@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+/// <summary>Override direct dependencies with local tarballs for the pnpm check.</summary>
+public Record PnpmOptions {
+    public Dictionary<string,string> overrides;
+}

@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Vcpkg;
+
+import PipeLang.Json;
+
+/// <summary>vcpkg manifest for a shared CMake package.</summary>
+public json(snake_case) Record PortManifest {
+    public string name;
+    public string version;
+    public string description;
+    public string homepage;
+    public string license;
+    public string supports;
+    public List<PortDependency> dependencies;
+}

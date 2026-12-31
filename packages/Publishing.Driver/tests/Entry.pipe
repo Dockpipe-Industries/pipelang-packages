@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+module PublishingHost;
+import Publishing.Driver;
+
+/// <summary>Standalone consumer of the package entry point.</summary>
+public Class App {
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        return Entry.Run(args, token);
+    }
+}

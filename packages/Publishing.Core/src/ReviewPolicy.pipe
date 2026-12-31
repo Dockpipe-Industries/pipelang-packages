@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+/// <summary>Describe registry onboarding and authority without creating a live session.</summary>
+public Class ReviewPolicy {
+    private static string Registration(ReleaseRequest request) {
+        if (request.action == "update")
+            return "Check release rights and verify the previous version before proposing a new one.";
+        if (request.ecosystem == "composer")
+            return "Submit the dedicated Git URL to Packagist and configure its update hook.";
+        if (request.ecosystem == "swiftpm")
+            return "Review the root Git package. Swift Package Index inclusion is a separate request.";
+        if (request.ecosystem == "go")
+            return "Establish the module path and release tag. The public proxy discovers the module.";
+        if (request.ecosystem == "maven")
+            return "Verify namespace ownership in the Central Portal before the first deployment.";
+        if (request.ecosystem == "vcpkg" || request.ecosystem == "conan")
+            return "Prepare a new upstream contribution for maintainer review.";
+        if (request.ecosystem == "cran")
+            return "Review CRAN policy, maintainer contact and incoming checks before manual submission.";
+        if (request.ecosystem == "pipelang")
+            return "Confirm the publisher binding and registry trust with the registry administrator.";
+        return "Confirm name availability and account ownership before the first approved upload.";
+    }
+
+    private static string Authentication(string ecosystem) {
+        if (ecosystem == "composer")
+            return "Git repository permissions and Packagist account";
+        if (ecosystem == "go" || ecosystem == "swiftpm")
+            return "Git release permission";
+        if (ecosystem == "conan" || ecosystem == "vcpkg")
+            return "Upstream contributor account";
+        if (ecosystem == "cran")
+            return "Maintainer email confirmation";
+        if (ecosystem == "pipelang")
+            return "Authorized publisher identity and signed release qualification";
+        if (ecosystem == "maven")
+            return "Central Portal deployment identity and artifact signatures";
+        return "Registry maintainer identity or a configured trusted publisher where supported";
+    }
+
+    /// <summary>Bind the review to the requested product and the selected ecosystem plan.</summary>
+    public static Result<RegistryReview,PublishingError> Review(ReleaseRequest request,
+        ReleasePlan plan,
+        CancellationToken token) {
+        var admission = ReleasePolicy.Validate(request, token);
+        if (admission.IsCancelled)
+            return Result<RegistryReview,PublishingError>.Cancelled(PublishingError(request.ecosystem,
+                request.action, "publishing.cancelled"));
+        if (!admission.IsSuccess)
+            return Result<RegistryReview,PublishingError>.Failure(PublishingError(request.ecosystem,
+                request.action, admission.Error));
+        if (plan.destination == "" || plan.authentication == "" || plan.steps.Count == 0)
+            return Result<RegistryReview,PublishingError>.Failure(PublishingError(request.ecosystem,
+                request.action, "publishing.incomplete_plan"));
+
+        var review = RegistryReview(1, request.ecosystem, request.name, request.version, request.previous,
+            request.action, plan.destination, request.repository, Registration(request),
+            Authentication(request.ecosystem), plan.authentication, false);
+        return Result<RegistryReview,PublishingError>.Success(review);
+    }
+}

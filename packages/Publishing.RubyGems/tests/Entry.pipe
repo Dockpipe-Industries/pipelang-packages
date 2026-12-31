@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+module RubyGemsTests;
+
+import Publishing.Core;
+import Publishing.RubyGems;
+
+public Class Entry {
+    /// <summary>Verify literal metadata, version ordering and optional offline installation.</summary>
+    /// <param name="args">Optional TestPipe Ruby source directory, fresh workspace and executable search path.</param>
+    /// <param name="token">Cancels validation and any running tools.</param>
+    /// <returns>The first failure, cancellation or a successful local dry run.</returns>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var files = List<string>.Empty();
+        files.Add("testpipe.rb");
+        var request = ReleaseRequest(1, "rubygems", "create", "testpipe", "0.1.0", "",
+            "https://github.com/Dockpipe-Industries/testpipe", "Report test results through TestPipe.",
+            "Apache-2.0", "/fixture", "", "", "", "", files);
+        var plan = try RubyGemsPublisher.Prepare(request, token);
+        if (plan.files.Count != 1 || plan.files.At(0).path != "testpipe.gemspec" ||
+            string.Utf8IndexOf(plan.files.At(0).content, "spec.files = ['lib/testpipe.rb']", 0) < 0)
+            return Result<void,string>.Failure("unexpected gem inventory");
+
+        request.action = "update";
+        request.previous = "0.1.0";
+        if (!RubyGemsPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("permitted a version overwrite");
+        request.previous = "0.0.9";
+        string description = request.description;
+        request.description = "Unexpected ' delimiter";
+        if (!RubyGemsPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted a gemspec delimiter");
+        request.description = description;
+        var update = try RubyGemsPublisher.Prepare(request, token);
+        if (args.Count == 0)
+            return Result<void,string>.Success();
+        if (args.Count != 3)
+            return Result<void,string>.Failure("expected source directory, fresh build directory and PATH");
+
+        request.source = args.At(0);
+        string archive = try RubyGemsPublisher.Build(request, args.At(1), args.At(2), token);
+        if (archive != "testpipe-0.1.0.gem")
+            return Result<void,string>.Failure("wrong gem filename");
+        return Result<void,string>.Success();
+    }
+}

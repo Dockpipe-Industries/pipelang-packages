@@ -1,0 +1,171 @@
+name: Standalone publishing SDK
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      SDK_COMMIT: e2f4dab806f4719befc6824474fece38a6eab48f
+      RELEASE_SHA256: 65eee0f7f7221d9a416c48e526bbb911caacf1f46c324f52060d5b747da2f181
+      STAGE_SHA256: 1df23a27fb7eeb0b01532a889ca767f4674a1f6e0afb7ad008593b2e42b75526
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install LLVM and verify the pinned PipeLang distribution
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/bin/llc-18 ]]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends llvm-18
+          fi
+
+          work=$(mktemp -d "$RUNNER_TEMP/publishing.XXXXXXXX")
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          cd "$work"
+          base="https://github.com/Dockpipe-Industries/pipelang/releases/download/sdk-dev-$SDK_COMMIT"
+          curl -fsSL --retry 3 "$base/sdk-release.json" -o release.json
+          echo "$RELEASE_SHA256  release.json" | sha256sum --check -
+          jq -e --arg commit "$SDK_COMMIT" '.source_commit == $commit' release.json
+          asset=$(jq -er '.sdk["linux-x64"].asset' release.json)
+          archive=$(jq -er '.sdk["linux-x64"].sha256' release.json)
+          digest=$(jq -er '.sdk["linux-x64"].manifest_sha256' release.json)
+          curl -fsSL --retry 3 "$base/$asset" -o sdk.tar.gz
+          echo "$archive  sdk.tar.gz" | sha256sum --check -
+          tar -xzf sdk.tar.gz sdk
+          sdk="$work/sdk"
+          "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" \
+            --manifest "$sdk/share/pipelang-model/sdk-manifest.json" --sha256 "$digest"
+          echo "SDK_SHA256=$digest" >> "$GITHUB_ENV"
+
+          source="https://raw.githubusercontent.com/Dockpipe-Industries/pipelang/$SDK_COMMIT"
+          curl -fsSL --retry 3 "$source/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" -o stage.sh
+          echo "$STAGE_SHA256  stage.sh" | sha256sum --check -
+          native="$sdk/share/pipelang-model/native-application"
+          command -v g++ > compiler
+          bash stage.sh "$native/pipelang-objectc" "$native/libpipelang_native_app_runtime.a" \
+            "$work/link" "$work/compiler" "$sdk/bin/pipelang-sdk-tool"
+
+      - name: Pack the complete local publishing dependency graph
+        run: |
+          set -euo pipefail
+          driver=packages/Publishing.Driver/pipelang.json
+          jq -er '.dependencies[], (.package.name + "@" + .package.version)' "$driver" > "$WORK/closure"
+          jq -r '.package.name + "@" + .package.version' packages/Publishing.*/pipelang.json | sort > "$WORK/expected"
+          sort "$WORK/closure" | diff -u "$WORK/expected" -
+          mkdir "$WORK/libraries"
+          while IFS=@ read -r name version; do
+            [[ "$name" =~ ^Publishing\.[A-Za-z0-9]+$ ]]
+            root="$WORK/libraries/$name"
+            mkdir "$root"
+            cp -R "packages/$name"/{src,README.md,pipelang.json} "$root/"
+            jq -e --arg name "$name" --arg version "$version" --arg digest "$SDK_SHA256" \
+              '.package.name == $name and .package.version == $version and .sdk_sha256 == $digest' \
+              "$root/pipelang.json"
+            "$WORK/sdk/bin/pipelang" package pack --publisher pipelang --project-root "$root"
+            test ! -e "$root/release.sig"
+            hash=$(sha256sum "$root/library.json" | cut -d' ' -f1)
+            jq -cn --arg root "$root" --arg hash "$hash" \
+              '{root:$root, descriptor:"library.json", sha256:$hash}' >> "$WORK/descriptors.jsonl"
+          done < "$WORK/closure"
+
+      - name: Run offline package tests and build the standalone driver
+        run: |
+          set -euo pipefail
+          sdk="$WORK/sdk"
+          link=$(cat "$WORK/link/link-sdk.sha256")
+          jq -n '{declarations:1024, tokens:600000, expressions:200000, output_bytes:67108864}' > "$WORK/budget.json"
+          while IFS=@ read -r -u 3 name _; do
+            component=${name#Publishing.}
+            case "$component" in
+              # These test entry points require external consumer runtimes.
+              Composer|SwiftPM) continue ;;
+              Core) entry=PublishingTests.Entry.Run ;;
+              Driver) entry=PublishingHost.App.Run ;;
+              Maven|Npm|NuGet|Pub) entry="${component}Tests.Entry.Main" ;;
+              *) entry="${component}Tests.Entry.Run" ;;
+            esac
+            echo "Building $entry"
+            project="$WORK/$component"
+            package="packages/$name"
+            mkdir -p "$project/src"
+            cp "$package"/tests/*.pipe "$project/src/"
+            jq --arg digest "$SDK_SHA256" --arg directory "$WORK/libraries/" \
+              --slurpfile descriptors "$WORK/descriptors.jsonl" '
+                (.dependencies + [.package.name] | map(split("@")[0])) as $names |
+                {protocol:"pipelang.source-library-references.v1",
+                 libraries: ([.sdk_imports.libraries[] | {sdk_library:., sdk_manifest_sha256:$digest}] +
+                   [$names[] as $name | $descriptors[] | select(.root == ($directory + $name))])}
+              ' "$package/pipelang.json" > "$project/refs.json"
+
+            "$sdk/bin/pipelang" build --profile release --resource-budget "$WORK/budget.json" \
+              --target linux-x64 --entry "$entry" --project-root "$project" --project-entry Entry.pipe \
+              --source-libraries "$project/refs.json" --sdk-prefix "$sdk" \
+              --sdk-manifest "$sdk/share/pipelang-model/sdk-manifest.json" --sdk-manifest-sha256 "$SDK_SHA256" \
+              --llc /usr/bin/llc-18 --linker /usr/bin/ld --link-sdk "$WORK/link" --link-sdk-sha256 "$link" \
+              --output "$project/run"
+            case "$component" in
+              Driver) continue ;;
+              Bash|Cargo|Conan|Go|LuaRocks|Npm|Vcpkg)
+                mkdir "$project/fixture"
+                # npm checks client selection separately from its file-backed metadata cases.
+                if [[ "$component" == Npm ]]; then
+                  "$project/run"
+                fi
+                "$project/run" "$project/fixture"
+                ;;
+              *) "$project/run" ;;
+            esac
+          done 3< "$WORK/closure"
+
+      - name: Verify an unsigned package from a clean consumer
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/fixture/src" "$WORK/results" "$WORK/bin"
+          cp packages/Publishing.Core/src/ReleaseFile.pipe "$WORK/fixture/src/"
+          jq -n '{
+            schema:1, version:"0.1.0",
+            targets:[{kind:"pipelang", name:"Local.Example", scope:"pipelang",
+                      source:"src", files:["ReleaseFile.pipe"], license:"Apache-2.0",
+                      repository:"https://example.org/fixture", description:"Local SDK fixture."}]
+          }' > "$WORK/fixture/release.json"
+          cd "$WORK"
+          install -m 0755 Driver/run bin/publishing-driver
+          driver="$WORK/bin/publishing-driver"
+          "$driver" dry-run sdk "$WORK/fixture" release.json "$WORK/results" \
+            /usr/bin:/bin - "$WORK/sdk/bin/pipelang" "$driver"
+          archive=results/release/Local.Example-0.1.0.tar.gz
+          hash=$(sha256sum "$archive" | cut -d' ' -f1)
+          jq -e --arg hash "$hash" --arg file "$(basename "$archive")" '
+            .mode == "dry-run" and .published == false and (.artifacts | length) == 1 and
+            .artifacts[0].filename == $file and .artifacts[0].sha256 == $hash
+          ' results/release/report.json
+          tar -xOzf "$archive" src/ReleaseFile.pipe | cmp fixture/src/ReleaseFile.pipe -
+          for mutation in '.schema = 2' '.publish = true' '.version = "invalid"' '.targets[0].source = "missing"' '.targets += .targets'; do
+            jq "$mutation" fixture/release.json > fixture/reject.json
+            rejected=$(mktemp -d)
+            if "$driver" dry-run sdk "$WORK/fixture" reject.json "$rejected" \
+              /usr/bin:/bin - "$WORK/sdk/bin/pipelang" "$driver"; then
+              echo "Unexpectedly accepted $mutation"
+              exit 1
+            fi
+            test ! -e "$rejected/release"
+          done
+          cd bin
+          sha256sum publishing-driver > SHA256SUMS
+          tar -czf ../publishing-driver-linux-x64.tar.gz publishing-driver SHA256SUMS
+
+      - name: Retain the verified Linux driver
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publishing-driver-linux-x64
+          path: ${{ env.WORK }}/publishing-driver-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 7

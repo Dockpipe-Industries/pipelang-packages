@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Pub;
+
+import PipeLang.Json;
+import Publishing.Core;
+
+/// <summary>Prepare a local Dart package metadata draft with registry delivery disabled.</summary>
+public Class PubPublisher {
+    private static bool ValidName(string name) {
+        int size = string.Utf8Length(name);
+        if (size == 0 || size > 100)
+            return false;
+
+        bool start = true;
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(name, index, -1);
+            bool letter = code >= 97 && code <= 122;
+            bool digit = code >= 48 && code <= 57;
+            if (!letter && (!digit || index == 0) && (code != 95 || start))
+                return false;
+            start = code == 95;
+        }
+
+        string keywords = " assert break case catch class const continue default do else enum extends " +
+            "false final finally for if in is new null rethrow return super switch this throw true " +
+            "try var void while with ";
+        return !start && string.Utf8IndexOf(keywords, " " + name + " ", 0) < 0;
+    }
+
+    /// <summary>Propose a pubspec for a first release or version update without changing the source.</summary>
+    /// <param name="request">Reviewed Dart project identity and release metadata.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A local plan, a validation or encoding error, or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != "pub" || request.scope != "" || !ValidName(request.name))
+            return Result<ReleasePlan,string>.Failure("pub.invalid_identity");
+
+        var environment = PubEnvironment(">=3.0.0 <4.0.0");
+        var spec = PubSpec(request.name, request.version, request.description, request.repository,
+            environment, "none");
+        var encoded = try PubSpecJsonCodec.EncodeOwned(spec, 65536, false, token);
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("pubspec.yaml", encoded.DecodeUtf8()));
+
+        var steps = List<string>.Empty();
+        if (request.action == "create")
+            steps.Add("Check name availability on pub.dev and agree on the first uploader and publisher.");
+        else
+            steps.Add("Verify uploader rights and compare the API against " + request.previous + ".");
+        steps.Add("Merge the draft in a clean project copy. Retain dependencies and verify the SDK range.");
+        steps.Add("Review lib/, README, CHANGELOG, LICENSE and .pubignore. Run dart analyze and tests.");
+        steps.Add("Keep publish_to disabled here. Review dart pub publish --dry-run only on a separately approved public candidate.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://pub.dev",
+            "Verified publisher member or authorized pub.dev uploader", files, steps));
+    }
+}

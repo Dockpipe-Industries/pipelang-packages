@@ -13,3 +13,9 @@ first planned libraries and their dependency boundaries.
 - [Validation](docs/validation.md)
 - [Security reporting](SECURITY.md)
 - [Apache License 2.0](LICENSE)
+
+## Offline SDK distribution
+
+[Publishing libraries](docs/features/publishing.md) prepare first releases and
+updates from standalone PipeLang programs. Publishing.Driver exposes the same
+typed operations to workflow hosts.

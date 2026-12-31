@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Pack trusted local directories and verify the candidate's exact regular-file inventory.</summary>
+public Class NpmArchives {
+    /// <summary>Pack with offline resolution, script suppression and isolated user settings.</summary>
+    public static Result<string,string> Pack(string root,
+        string searchPath,
+        string directory,
+        string source,
+        CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["--", directory], token);
+        string output = try SdkTools.Run(directory, searchPath, root + "/home",
+            ["npm", "pack", "--offline", "--ignore-scripts", "--silent", source], token);
+        var lines = Format.Fields(output, "\n");
+        if (lines.Count != 2 || lines.At(1) != "" || !Format.Safe(lines.At(0)))
+            return Result<string,string>.Failure("npm.unexpected_pack_output");
+        string name = lines.At(0);
+        int size = string.Utf8Length(name);
+        if (size <= 4 || string.Utf8Slice(name, size - 4, 4) != ".tgz")
+            return Result<string,string>.Failure("npm.invalid_archive");
+        return Result<string,string>.Success(name);
+    }
+
+    /// <summary>Compare all selected payload bytes including the script-free metadata.</summary>
+    public static Result<void,string> Compare(string root,
+        string installed,
+        List<string> files,
+        CancellationToken token) {
+        string metadata = try Host.Execute("cmp", ["--", root + "/stage/package.json",
+            installed + "/package.json"], token);
+        foreach (string file in files) {
+            string equal = try Host.Execute("cmp", ["--", root + "/stage/" + file,
+                installed + "/" + file], token);
+        }
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Reject extra members and non-regular entries before extracting into an isolated directory.</summary>
+    public static Result<void,string> Check(string root,
+        string archive,
+        List<string> files,
+        CancellationToken token) {
+        string listing = try Host.Execute("tar", ["-tzf", archive], token);
+        var lines = Format.Fields(listing, "\n");
+        if (lines.Count != files.Count + 2 || string.Utf8IndexOf("\n" + listing, "\npackage/package.json\n", 0) < 0)
+            return Result<void,string>.Failure("npm.wrong_inventory");
+        foreach (string file in files) {
+            if (string.Utf8IndexOf("\n" + listing, "\npackage/" + file + "\n", 0) < 0)
+                return Result<void,string>.Failure("npm.missing_file");
+        }
+        string verbose = try Host.Execute("tar", ["-tvzf", archive], token);
+        foreach (string row in Format.Fields(verbose, "\n")) {
+            if (row != "" && !string.StartsWith(row, "-"))
+                return Result<void,string>.Failure("npm.invalid_member");
+        }
+
+        string created = try Host.Execute("mkdir", ["--", root + "/check"], token);
+        string unpacked = try Host.Execute("tar", ["-xzf", archive, "--no-same-owner",
+            "--no-same-permissions", "-C", root + "/check"], token);
+        return Compare(root, root + "/check/package", files, token);
+    }
+
+    /// <summary>Prepare archive references once, trimming optional edges on a private Yarn copy.</summary>
+    public static Result<NpmReferences,string> Dependencies(string root,
+        string searchPath,
+        string source,
+        NpmPackage metadata,
+        bool yarn,
+        CancellationToken token) {
+        var direct = Dictionary<string,string>.Empty();
+        var classic = Dictionary<string,string>.Empty();
+        if (!metadata.dependencies.HasValue)
+            return Result<NpmReferences,string>.Success(NpmReferences(direct, classic));
+
+        foreach (KeyValuePair<string,string> entry in metadata.dependencies.Value) {
+            string folder = source + "/node_modules/" + entry.Key;
+            var dependency = try NpmInputs.Dependency(folder, entry.Key, entry.Value, token);
+            string relative = "dependency-" + string.FromInt(direct.Count);
+            string directory = root + "/" + relative;
+            string file = try Pack(root, searchPath, directory, folder, token);
+            direct.Add(entry.Key, "file:../" + relative + "/" + file);
+
+            if (yarn && dependency.optionalDependencies.HasValue) {
+                string extracted = try Host.Execute("tar", ["-xzf", directory + "/" + file, "--no-same-owner",
+                    "--no-same-permissions", "-C", directory], token);
+                string copy = directory + "/package";
+                string changed = try GitCandidate.Local(copy, searchPath, root + "/home",
+                    ["npm", "pkg", "delete", "optionalDependencies", "--offline", "--ignore-scripts",
+                    "--userconfig=" + root + "/home/user.npmrc",
+                    "--globalconfig=" + root + "/home/global.npmrc"], token);
+                relative = relative + "-trimmed";
+                file = try Pack(root, searchPath, root + "/" + relative, copy, token);
+            }
+            classic.Add(entry.Key, "file:../" + relative + "/" + file);
+        }
+        return Result<NpmReferences,string>.Success(NpmReferences(direct, classic));
+    }
+}

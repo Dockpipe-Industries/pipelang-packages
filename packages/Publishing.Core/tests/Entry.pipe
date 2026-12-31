@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module PublishingTests;
+import Publishing.Core;
+
+public Class Entry {
+    /// <summary>Check version ordering and create versus update semantics.</summary>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var request = ReleaseRequest(1, "swiftpm", "update", "Sample", "1.10.0", "1.9.0",
+            "https://example.org/owner/repo", "Sample SDK", "MIT", "/sample",
+            "", "", "", "", List<string>.Empty());
+        try ReleasePolicy.Validate(request, token);
+        request.previous = "1.10.0";
+        if (ReleasePolicy.Validate(request, token).IsSuccess)
+            return Result<void,string>.Failure("accepted existing release");
+        request.action = "create";
+        request.previous = "";
+        return ReleasePolicy.Validate(request, token);
+    }
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Composer;
+import PipeLang.Json;
+
+/// <summary>Use only the freshly restored local Git repository.</summary>
+public json(snake_case) Record ConsumerMetadata {
+    public Dictionary<string,string> requirements json("require");
+    public LocalRepositories repositories;
+}
+
+public json(snake_case) Record LocalRepositories {
+    public Dictionary<string,string> candidate;
+    public bool packagist json("packagist.org");
+}

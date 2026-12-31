@@ -138,6 +138,10 @@ jobs:
             if [[ "$path" == "$entry" ]]; then
               continue
             fi
+            # The standalone publishing job verifies this graph with its package-capable SDK.
+            if [[ "$root" == packages/Publishing.* ]]; then
+              continue
+            fi
             index=$((index + 1))
             if [[ "$root" != packages/PipeLang.Storage.S3 ]]; then
               "$sdk/bin/pipelang-sdk-tool" model-bindings \

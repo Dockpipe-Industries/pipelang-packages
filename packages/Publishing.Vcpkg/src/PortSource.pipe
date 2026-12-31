@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Vcpkg;
+
+import PipeLang.Json;
+
+/// <summary>Separate review data for a portfile's archive and package identity.</summary>
+public json(snake_case) Record PortSource {
+    public string url;
+    public string sha512;
+    public string target;
+    public string previous;
+}

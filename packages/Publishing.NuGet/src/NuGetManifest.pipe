@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.NuGet;
+
+import PipeLang.Json;
+
+/// <summary>Versioned local input for the SDK candidate dry run.</summary>
+public json(snake_case) Record NuGetManifest {
+    public int schema;
+    public string version;
+    public List<NuGetTarget> targets;
+}

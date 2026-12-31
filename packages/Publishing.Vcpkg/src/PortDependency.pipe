@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Vcpkg;
+
+/// <summary>A build helper installed for the host triplet.</summary>
+public Record PortDependency {
+    public string name;
+    public bool host;
+}

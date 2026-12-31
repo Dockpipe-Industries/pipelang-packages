@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+
+/// <summary>Script-free output containing only selected files and verified registry metadata.</summary>
+public json(identity) Record NpmPackage {
+    public string name;
+    public string version;
+    public string moduleType json("type");
+    public bool? privatePackage json("private");
+    public Dictionary<string,string> exports;
+    public Dictionary<string,string>? engines;
+    public Dictionary<string,string>? dependencies;
+    public List<string> files;
+    public NpmRepository? repository;
+}

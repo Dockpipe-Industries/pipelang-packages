@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+import PipeLang.Json;
+
+/// <summary>Unpublished metadata and human actions for one distribution channel.</summary>
+public json(snake_case) Record ReleasePlan {
+    public string destination;
+    public string authentication;
+    public List<ReleaseFile> files;
+    public List<string> steps;
+}

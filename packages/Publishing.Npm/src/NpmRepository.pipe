@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+
+/// <summary>HTTPS Git repository associated with the npm package.</summary>
+public json(identity) Record NpmRepository {
+    public string? kind json("type");
+    public string url;
+}
+
+/// <summary>The object form and URL shorthand are both valid npm metadata.</summary>
+public json(identity) Record NpmRepositoryObject {
+    public NpmRepository? repository;
+}
+
+public json(identity) Record NpmRepositoryText {
+    public string? repository;
+}

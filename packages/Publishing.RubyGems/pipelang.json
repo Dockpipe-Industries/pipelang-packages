@@ -1,0 +1,37 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "package": {
+    "name": "Publishing.RubyGems",
+    "version": "0.1.0",
+    "description": "Build and verify an offline Ruby gem from selected sources.",
+    "authors": [
+      "PipeLang contributors"
+    ],
+    "license": "Apache-2.0",
+    "repository": "https://github.com/Dockpipe-Industries/pipelang-packages",
+    "homepage": "https://pipelang.dev",
+    "keywords": [
+      "publishing"
+    ],
+    "readme": "README.md"
+  },
+  "registry": "pipelang-production",
+  "sdk_sha256": "561ec5a3b45c45a5b3ec007fa98cd0e20b575df21002d12e236c550dec6593d3",
+  "dependencies": [
+    "Publishing.Core@0.1.0"
+  ],
+  "publishers": [
+    {
+      "name": "Publishing.Core",
+      "publisher": "pipelang"
+    }
+  ],
+  "sdk_imports": {
+    "libraries": [
+      "PipeLang.Json",
+      "PipeLang.Native",
+      "PipeLang.Packages",
+      "PipeLang.Processes"
+    ]
+  }
+}

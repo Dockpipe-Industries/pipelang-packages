@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Go;
+
+import PipeLang.Json;
+import Publishing.Core;
+
+/// <summary>Prepare one Go module release for the repository owner.</summary>
+public Class GoPublisher {
+    private static string Major(string version) {
+        return string.Utf8Slice(version, 0, string.Utf8IndexOf(version, ".", 0));
+    }
+
+    private static bool ValidSegment(string segment) {
+        int size = string.Utf8Length(segment);
+        if (size == 0 || string.StartsWith(segment, ".") || string.ByteAtOr(segment, size - 1, -1) == 46)
+            return false;
+
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(segment, index, -1);
+            bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            bool digit = code >= 48 && code <= 57;
+            if (!letter && !digit && code != 46 && code != 95 && code != 45)
+                return false;
+        }
+        return true;
+    }
+
+    private static Result<string,string> TagPrefix(ReleaseRequest request) {
+        string repository = string.Utf8Slice(request.repository, 8, string.Utf8Length(request.repository) - 8);
+        string major = Major(request.version);
+        bool suffixed = major != "0" && major != "1";
+        if (suffixed && request.previous != "" && Major(request.previous) != major)
+            return Result<string,string>.Failure("go.new_major_requires_new_module");
+        if (request.name == repository && !suffixed)
+            return Result<string,string>.Success("");
+        if (!string.StartsWith(request.name, repository + "/"))
+            return Result<string,string>.Failure("go.repository_mismatch");
+
+        int start = string.Utf8Length(repository) + 1;
+        int end = string.Utf8Length(request.name);
+        int offset = start;
+        while (offset <= end) {
+            int separator = string.Utf8IndexOf(request.name, "/", offset);
+            if (separator < 0)
+                separator = end;
+            string segment = string.Utf8Slice(request.name, offset, separator - offset);
+            if (!ValidSegment(segment))
+                return Result<string,string>.Failure("go.invalid_module_path");
+            if (separator == end) {
+                if (suffixed && segment != "v" + major)
+                    return Result<string,string>.Failure("go.major_suffix_mismatch");
+                if (suffixed)
+                    return Result<string,string>.Success(string.Utf8Slice(request.name, start, offset - start));
+                int second = string.ByteAtOr(segment, 1, -1);
+                if (string.StartsWith(segment, "v") && second >= 48 && second <= 57)
+                    return Result<string,string>.Failure("go.unexpected_major_suffix");
+                return Result<string,string>.Success(string.Utf8Slice(request.name, start, end - start) + "/");
+            }
+            offset = separator + 1;
+        }
+        return Result<string,string>.Failure("go.invalid_module_path");
+    }
+
+    /// <summary>Check the source module and derive a tag proposal without touching the repository.</summary>
+    /// <param name="request">Go import path, source directory and reviewed version.</param>
+    /// <param name="token">Cancellation requested before or during the bounded file read.</param>
+    /// <returns>A local plan, validation failure or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != "go" || request.scope != "" || request.files.Count != 0)
+            return Result<ReleasePlan,string>.Failure("go.invalid_request");
+
+        string prefix = try TagPrefix(request);
+        var bytes = try File.ReadBytes(request.source + "/go.mod", 262144, token);
+        string manifest = bytes.DecodeUtf8() + "\n";
+        string declaration = "module " + request.name;
+        if (!string.StartsWith(manifest, declaration + "\n") && !string.StartsWith(manifest, declaration + "\r\n"))
+            return Result<ReleasePlan,string>.Failure("go.module_mismatch");
+        if (string.Utf8IndexOf(manifest, "\nreplace", 0) >= 0 || string.Utf8IndexOf(manifest, "\nmodule ", 0) >= 0)
+            return Result<ReleasePlan,string>.Failure("go.review_directives");
+
+        string directory = ".";
+        if (prefix != "")
+            directory = string.Utf8Slice(prefix, 0, string.Utf8Length(prefix) - 1);
+        string tag = prefix + "v" + request.version;
+        string previousTag = "";
+        if (request.action == "update")
+            previousTag = prefix + "v" + request.previous;
+        string consumer = request.name + "@v" + request.version;
+        var release = ModuleRelease(request.name, directory, tag, previousTag, consumer);
+        var encoded = try ModuleReleaseJsonCodec.EncodeOwned(release, 16384, false, token);
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("go-release.json", encoded.DecodeUtf8()));
+
+        var steps = List<string>.Empty();
+        if (request.action == "update") {
+            steps.Add("Compare the API and dependency graph with " + previousTag + ". Keep the old tag immutable.");
+        } else {
+            steps.Add("Check ownership and visibility of " + request.repository + " and the module path.");
+        }
+        steps.Add("In the module directory, run go mod tidy, inspect the diff and run go test ./... from that directory.");
+        steps.Add("After approval, have the release owner create " + tag + " on the reviewed commit.");
+        steps.Add("After public availability, run go list -m " + consumer + " and verify it in a clean consumer.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan(request.repository,
+            "Repository release owner with tag permission", files, steps));
+    }
+}

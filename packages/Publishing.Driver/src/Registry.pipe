@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Driver;
+
+import Publishing.Core;
+import Publishing.Bash;
+import Publishing.CRAN;
+import Publishing.Cargo;
+import Publishing.Composer;
+import Publishing.Conan;
+import Publishing.Go;
+import Publishing.LuaRocks;
+import Publishing.Maven;
+import Publishing.Npm;
+import Publishing.NuGet;
+import Publishing.PipeLang;
+import Publishing.Pub;
+import Publishing.PyPI;
+import Publishing.RubyGems;
+import Publishing.SwiftPM;
+import Publishing.Vcpkg;
+
+/// <summary>Route only explicitly supported local preparations.</summary>
+public Class Registry {
+    /// <summary>Return typed metadata and human actions without authenticating or uploading.</summary>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+        if (request.ecosystem == "bash")
+            return BashPublisher.Prepare(request, token);
+        if (request.ecosystem == "cran")
+            return CRANPublisher.Prepare(request, token);
+        if (request.ecosystem == "cargo")
+            return CargoPublisher.Prepare(request, token);
+        if (request.ecosystem == "composer")
+            return ComposerPublisher.Prepare(request, token);
+        if (request.ecosystem == "conan")
+            return ConanPublisher.Prepare(request, token);
+        if (request.ecosystem == "go")
+            return GoPublisher.Prepare(request, token);
+        if (request.ecosystem == "luarocks")
+            return LuaRocksPublisher.Prepare(request, token);
+        if (request.ecosystem == "maven")
+            return MavenPublisher.Prepare(request, token);
+        if (request.ecosystem == "npm")
+            return NpmPublisher.Prepare(request, token);
+        if (request.ecosystem == "nuget")
+            return NuGetPublisher.Prepare(request, token);
+        if (request.ecosystem == "pipelang")
+            return PipeLangPublisher.Prepare(request, token);
+        if (request.ecosystem == "pub")
+            return PubPublisher.Prepare(request, token);
+        if (request.ecosystem == "pypi")
+            return PyPIPublisher.Prepare(request, token);
+        if (request.ecosystem == "rubygems")
+            return RubyGemsPublisher.Prepare(request, token);
+        if (request.ecosystem == "swiftpm")
+            return SwiftPublisher.Prepare(request, token);
+        if (request.ecosystem == "vcpkg")
+            return VcpkgPublisher.Prepare(request, token);
+        return Result<ReleasePlan,string>.Failure("publishing.unsupported_ecosystem");
+    }
+}

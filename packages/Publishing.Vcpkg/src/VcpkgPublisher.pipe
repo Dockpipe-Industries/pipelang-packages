@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Vcpkg;
+
+import PipeLang.Json;
+import Publishing.Core;
+
+/// <summary>Prepare the review inputs for a curated vcpkg shared-library port.</summary>
+public Class VcpkgPublisher {
+    /// <summary>Generate local port metadata and a separately reviewed archive identity.</summary>
+    /// <param name="request">Selected shared CMake source, archive URL and SHA-512.</param>
+    /// <param name="token">Cancellation requested before or during input checks and encoding.</param>
+    /// <returns>A local review plan, validation failure or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != "vcpkg" || !ReleasePolicy.ValidDigest(request.archive_sha512, 128))
+            return Result<ReleasePlan,string>.Failure("vcpkg.invalid_archive_digest");
+        string packageName = try NativeRelease.Validate(request, token);
+
+        var helpers = List<PortDependency>.Empty();
+        helpers.Add(PortDependency("vcpkg-cmake", true));
+        helpers.Add(PortDependency("vcpkg-cmake-config", true));
+        var manifest = PortManifest(request.name, request.version, request.description, request.repository,
+            request.license, "!static", helpers);
+        var encoded = try PortManifestJsonCodec.EncodeOwned(manifest, 16384, false, token);
+        var source = PortSource(request.archive_url, request.archive_sha512, request.scope, request.previous);
+        var pin = try PortSourceJsonCodec.EncodeOwned(source, 8192, false, token);
+
+        string root = "ports/" + request.name + "/";
+        string usage = "Find the " + packageName + " CMake config package and link " + request.scope + ".\n";
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile(root + "vcpkg.json", encoded.DecodeUtf8()));
+        files.Add(ReleaseFile(root + "usage", usage));
+        files.Add(ReleaseFile("port-source.json", pin.DecodeUtf8()));
+
+        var steps = List<string>.Empty();
+        if (request.action == "update") {
+            steps.Add("Compare " + root + " with " + request.previous + ". Merge the new upstream version " +
+                "and reset port-version, preserving features, triplet constraints and patches.");
+        } else {
+            steps.Add("Check the port name and contribution criteria. Create " + root + " in an overlay.");
+        }
+        steps.Add("Verify the upstream source and SHA-512 in port-source.json. Keep this review receipt outside the port.");
+        steps.Add("Review portfile.cmake using that exact source and hash, dynamic linkage, CMake configure and install, " +
+            "config fixup for " + packageName + ", debug cleanup, symbol handling and LICENSE installation.");
+        steps.Add("Format vcpkg.json, install the overlay on each supported triplet and link a real " +
+            request.scope + " consumer.");
+        steps.Add("After approval of the port changes, have the maintainer run vcpkg x-add-version " +
+            request.name + " against the recorded port tree. Review baseline and version changes before a draft PR.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://github.com/microsoft/vcpkg",
+            "Curated registry contributor and maintainer review", files, steps));
+    }
+}

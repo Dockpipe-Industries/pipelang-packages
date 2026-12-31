@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+/// <summary>One local, reviewable UTF-8 metadata file.</summary>
+public Record ReleaseFile {
+    public string path;
+    public string content;
+}

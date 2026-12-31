@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+
+/// <summary>Versioned local input for the SDK candidate dry run.</summary>
+public json(snake_case) Record NpmManifest {
+    public int schema;
+    public string version;
+    public List<NpmTarget> targets;
+}

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.PyPI;
+
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Prepare a wheel from explicitly selected Python modules with no project build scripts.</summary>
+public Class PyPIPublisher {
+    // Keep import names distinct from normalized distribution names.
+    private static bool ModuleName(string value) {
+        int size = string.Utf8Length(value);
+        if (size == 0 || size > 100)
+            return false;
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            if (!letter && code != 95 && (index == 0 || code < 48 || code > 57))
+                return false;
+        }
+        return true;
+    }
+
+    private static Result<string,string> WheelName(string name, string version) {
+        if (!Format.Safe(name) || Format.Fold(name) != name)
+            return Result<string,string>.Failure("pypi.expected_lowercase_distribution");
+        string normalized = "";
+        foreach (string part in Format.Fields(name, "-")) {
+            if (!ModuleName(part) || string.Utf8IndexOf(part, "_", 0) >= 0)
+                return Result<string,string>.Failure("pypi.invalid_distribution");
+            if (normalized != "")
+                normalized = normalized + "_";
+            normalized = normalized + part;
+        }
+        return Result<string,string>.Success(normalized + "-" + version + "-py3-none-any.whl");
+    }
+
+    /// <summary>Prepare setuptools metadata and an owner checklist without importing the selected modules.</summary>
+    /// <param name="request">Exact release identity and explicit top-level .py files.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Local build inputs, cancellation or a validation error.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != "pypi" || request.scope != "" || request.archive_url != "" ||
+            request.archive_sha256 != "" || request.archive_sha512 != "")
+            return Result<ReleasePlan,string>.Failure("pypi.invalid_request");
+        for (int index = 0; index < string.Utf8Length(request.description); index = index + 1) {
+            int code = string.ByteAtOr(request.description, index, -1);
+            if (code < 32 || code == 37 || code == 127)
+                return Result<ReleasePlan,string>.Failure("pypi.invalid_description");
+        }
+
+        string wheel = try WheelName(request.name, request.version);
+        string source = try SdkSelection.Directory(request, token);
+        string modules = "";
+        foreach (string file in request.files) {
+            int length = string.Utf8Length(file);
+            if (length <= 3 || string.Utf8Slice(file, length - 3, 3) != ".py")
+                return Result<ReleasePlan,string>.Failure("pypi.expected_python_file");
+            string name = string.Utf8Slice(file, 0, length - 3);
+            if (!ModuleName(name) || name == "setup" || name == "__init__")
+                return Result<ReleasePlan,string>.Failure("pypi.invalid_module");
+            modules = modules + "    " + name + "\n";
+        }
+
+        string backend = "[build-system]\nrequires = [\"setuptools>=59\", \"wheel\"]\n" +
+            "build-backend = \"setuptools.build_meta\"\n";
+        string metadata = "[metadata]\nname = " + request.name + "\nversion = " + request.version +
+            "\ndescription = " + request.description + "\nurl = " + request.repository +
+            "\nlicense = " + request.license + "\n\n[options]\npackage_dir =\n    =src\npy_modules =\n" + modules;
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("pyproject.toml", backend));
+        files.Add(ReleaseFile("setup.cfg", metadata));
+
+        var steps = List<string>.Empty();
+        if (request.action == "update")
+            steps.Add("Confirm project ownership and compare public imports with " + request.previous + ".");
+        else
+            steps.Add("Check the normalized PyPI name and identify the authorized first publisher.");
+        steps.Add("Review the selected modules from " + source + " and test " + wheel + " in a clean environment.");
+        steps.Add("Declare supported Python versions and external libraries and verify source distribution metadata.");
+        steps.Add("Keep the candidate unpublished until the owner approves release and verifies the resulting install.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://pypi.org",
+            "PyPI project owner or trusted publisher", files, steps));
+    }
+
+    /// <summary>Build one offline wheel and compare every installed module with its staged bytes.</summary>
+    /// <param name="request">Explicit Python source selection and release identity.</param>
+    /// <param name="root">Fresh private absolute directory for staging and installation.</param>
+    /// <param name="searchPath">Absolute executable directories with Python, pip, setuptools and wheel installed.</param>
+    /// <param name="token">Interrupts staging, building, installation or verification.</param>
+    /// <returns>The wheel filename, cancellation or a validation or tool failure.</returns>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string root,
+        string searchPath,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        try SdkTools.Setup(root, request.source, searchPath, token);
+        string stage = root + "/stage";
+        string home = root + "/home";
+        string client = root + "/client";
+        string wheel = try WheelName(request.name, request.version);
+        var directories = try Host.Execute("mkdir", ["-m", "700", "--", stage + "/src", client], token);
+        try SdkTools.Stage(request.source, stage + "/src", request.files, token);
+        foreach (ReleaseFile file in plan.files)
+            try File.WriteBytesAtomic(stage + "/" + file.path, ByteBuffer.FromUtf8(file.content), 65536, token);
+
+        var built = try GitCandidate.Local(root, searchPath, home,
+            ["python3", "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir",
+                "wheel", "--no-deps", "--no-index", "--no-build-isolation", "--wheel-dir", root, stage], token);
+        var installed = try GitCandidate.Local(root, searchPath, home,
+            ["python3", "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir",
+                "install", "--no-deps", "--no-index", "--target", client, root + "/" + wheel], token);
+        foreach (string file in request.files) {
+            var compared = try Host.Execute("cmp", ["--", stage + "/src/" + file, client + "/" + file], token);
+        }
+        return Result<string,string>.Success(wheel);
+    }
+}

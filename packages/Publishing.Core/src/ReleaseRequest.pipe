@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+import PipeLang.Json;
+
+/// <summary>Explicit local inputs. No authorization or transport data is accepted.</summary>
+public json(snake_case) Record ReleaseRequest {
+    public int schema;
+    public string ecosystem;
+    public string action;
+    public string name;
+    public string version;
+    public string previous;
+    public string repository;
+    public string description;
+    public string license;
+    public string source;
+    public string archive_sha256;
+    public string archive_sha512;
+    public string archive_url;
+    public string scope;
+    public List<string> files;
+}

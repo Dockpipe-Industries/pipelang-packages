@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Driver;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Offline entry shared by direct callers and the Dockpipe host.</summary>
+public Class Entry {
+    /// <summary>Verify a source-relative path before passing it to an ecosystem implementation.</summary>
+    public static Result<string,string> Select(string root, string path, CancellationToken token) {
+        if (!string.StartsWith(root, "/") || string.Utf8Length(path) > 1024)
+            return Result<string,string>.Failure("publishing.invalid_root");
+        foreach (string member in Format.Fields(path, "/")) {
+            if (!Format.Safe(member))
+                return Result<string,string>.Failure("publishing.invalid_path");
+        }
+        var system = new SystemProjectFiles();
+        return system.ResolveDirectory(root + "/" + path, token);
+    }
+
+    private static Result<void,string> Maintain(ByteBuffer bytes,
+        Array<string> args,
+        string bundle,
+        CancellationToken token) {
+        var request = try ReleaseRequestJsonCodec.DecodeOwned(bytes, new JsonReadLimits { inputBytes = 262144 }, true, token);
+        if (request.action != args.At(0) || request.ecosystem != args.At(1))
+            return Result<void,string>.Failure("publishing.workflow_mismatch");
+        request.source = try Select(args.At(2), request.source, token);
+        var plan = try Registry.Prepare(request, token);
+        var review = ReviewPolicy.Review(request, plan, token);
+        if (review.IsCancelled)
+            return Result<void,string>.Cancelled("publishing.cancelled");
+        if (review.IsFailure)
+            return Result<void,string>.Failure(review.Error.code);
+        var identity = try RegistryReviewJsonCodec.EncodeOwned(review.Value, 16384, false, token);
+        try File.WriteBytesAtomic(bundle + "/review.json", identity, 16384, token);
+        var receipt = try ReleasePlanJsonCodec.EncodeOwned(plan, 1048576, false, token);
+        try File.WriteBytesAtomic(bundle + "/plan.json", receipt, 1048576, token);
+
+        var system = new SystemProjectFiles();
+        foreach (ReleaseFile file in plan.files) {
+            var members = Format.Fields(file.path, "/");
+            string destination = bundle;
+            for (int index = 0; index < members.Count; index = index + 1) {
+                if (!Format.Safe(members.At(index)))
+                    return Result<void,string>.Failure("publishing.unsafe_output");
+                destination = destination + "/" + members.At(index);
+                if (index < members.Count - 1)
+                    try system.EnsureDirectory(destination, token);
+            }
+            try File.WriteBytesAtomic(destination, ByteBuffer.FromUtf8(file.content), 1048576, token);
+        }
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Execute(Array<string> args, string workspace, CancellationToken token) {
+        string manifest = try Select(args.At(2), args.At(3), token);
+        var input = try File.ReadBytes(manifest, 262144, token);
+        string bundle = try Workspace.CreateDirectory(workspace, "bundle", token);
+        if (args.At(0) == "registry-check" && args.At(1) == "sdk") {
+            try Readiness.Audit(input, bundle, token);
+        } else if (args.At(0) == "dry-run" && args.At(1) == "sdk") {
+            var release = try ReleaseManifestJsonCodec.DecodeOwned(input, new JsonReadLimits { inputBytes = 262144 }, true, token);
+            try File.WriteBytesAtomic(workspace + "/inputs.json", input, 262144, token);
+            try Distribution.Build(release, args, workspace, bundle, token);
+        } else {
+            try Maintain(input, args, bundle, token);
+        }
+
+        string output = args.At(4) + "/release";
+        var moved = try Host.Execute("mv", ["--no-clobber", "--no-target-directory", "--", bundle, output], token);
+        var absent = try Host.Execute("test", ["!", "-e", bundle], token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Use a private scratch directory and expose only complete, successful bundles.</summary>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        if (args.Length != 9 || !string.StartsWith(args.At(4), "/"))
+            return Result<void,string>.Failure("publishing.expected_nine_arguments");
+        if (args.At(0) == "select-one" || args.At(0) == "build-one" || args.At(0) == "inspect-one")
+            return Distribution.Worker(args, token);
+        string workspace = try Workspace.Create(args.At(4), token);
+        var operation = Result<void,string>.Failure("publishing.not_started");
+        var cleanup = Result<void,string>.Failure("publishing.cleanup_failed");
+        try {
+            operation = Execute(args, workspace, token);
+        } finally {
+            cleanup = Workspace.Dispose(workspace);
+        }
+        if (!operation.IsSuccess)
+            return operation;
+        return cleanup;
+    }
+}

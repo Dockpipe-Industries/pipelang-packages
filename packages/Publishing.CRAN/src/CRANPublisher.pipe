@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.CRAN;
+
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Build and check an R source candidate for review without submitting it.</summary>
+public Class CRANPublisher {
+    private static bool Identifier(string value, bool functionName) {
+        int size = string.Utf8Length(value);
+        if (size < 2 || size > 64 || string.ByteAtOr(value, size - 1, -1) == 46)
+            return false;
+
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            bool digit = code >= 48 && code <= 57;
+            if (!letter && (index == 0 || (!digit && code != 46 && !(functionName && code == 95))))
+                return false;
+        }
+        return true;
+    }
+
+    // A single plain-text paragraph is embedded in both DCF and Rd.
+    private static bool Paragraph(string value) {
+        int size = string.Utf8Length(value);
+        if (size == 0 || string.ByteAtOr(value, 0, 0) <= 32)
+            return false;
+
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            if (code < 32 || code == 127 || code == 37 || code == 92 || code == 123 || code == 125)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Create review metadata for an R package exposing one public function.</summary>
+    /// <param name="request">Use scope for the exported function and files for the selected R scripts.</param>
+    /// <param name="token">Cancel preparation before writing or running anything.</param>
+    /// <returns>Description, namespace, help page and a manual release checklist.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != "cran" || !Identifier(request.name, false) || !Identifier(request.scope, true))
+            return Result<ReleasePlan,string>.Failure("cran.invalid_identity");
+        if (!Paragraph(request.description) || request.archive_sha256 != "" ||
+            request.archive_sha512 != "" || request.archive_url != "")
+            return Result<ReleasePlan,string>.Failure("cran.invalid_metadata");
+
+        string source = try SdkSelection.Directory(request, token);
+        foreach (string file in request.files) {
+            int length = string.Utf8Length(file);
+            if (length < 3 || string.Utf8IndexOf(file, "/", 0) >= 0 ||
+                string.Utf8Slice(file, length - 2, 2) != ".R")
+                return Result<ReleasePlan,string>.Failure("cran.expected_r_script");
+        }
+
+        string license = request.license;
+        if (license == "Apache-2.0")
+            license = "Apache License (== 2.0)";
+        else if (license != "GPL-3" && license != "GPL-2")
+            return Result<ReleasePlan,string>.Failure("cran.unsupported_license");
+
+        string description = request.description;
+        if (string.ByteAtOr(description, string.Utf8Length(description) - 1, 0) != 46)
+            description = description + ".";
+        string title = "Software Development Kit for Local Applications";
+        string fields = "Package: " + request.name + "\nType: Package\nTitle: " + title +
+            "\nVersion: " + request.version + "\nAuthor: Local Candidate\n" +
+            "Maintainer: Local Candidate <maintainer@example.invalid>\nDescription: " + description +
+            "\nLicense: " + license + "\nEncoding: UTF-8\nURL: " + request.repository + "\n";
+        string help = "\\name{" + request.scope + "}\n\\alias{" + request.scope + "}\n\\title{" + title +
+            "}\n\\description{" + description + "}\n";
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("DESCRIPTION", fields));
+        files.Add(ReleaseFile("NAMESPACE", "export(" + request.scope + ")\n"));
+        files.Add(ReleaseFile("man/" + request.scope + ".Rd", help));
+
+        var steps = List<string>.Empty();
+        if (request.action == "update")
+            steps.Add("Review changes since " + request.previous + " and check reverse dependencies.");
+        else
+            steps.Add("Confirm package name availability and the right to distribute each selected file.");
+        steps.Add("Review the R sources from " + source + " and declare any external runtime requirements.");
+        steps.Add("Replace the local contact, document arguments and examples, then run R CMD check --as-cran.");
+        steps.Add("Review all diagnostics and CRAN policy before the maintainer uploads and confirms the submission.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://cran.r-project.org/submit.html",
+            "Manual submission and maintainer email confirmation", files, steps));
+    }
+
+    /// <summary>Stage the selected trusted R sources, build the tarball and require a successful local check.</summary>
+    /// <param name="request">Validated R metadata and explicit, reviewed source files.</param>
+    /// <param name="root">Fresh private directory for the package tree, archive and check log.</param>
+    /// <param name="searchPath">Colon-separated absolute tool directories including R and system utilities.</param>
+    /// <param name="token">Cancellation interrupts copying, building and checking.</param>
+    /// <returns>The checked archive filename, cancellation or a staging or tool error.</returns>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string root,
+        string searchPath,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        try SdkTools.Setup(root, request.source, searchPath, token);
+        string tree = root + "/stage";
+        string home = root + "/home";
+        var created = try Host.Execute("mkdir", ["-m", "700", "--", tree + "/man", tree + "/R"], token);
+        foreach (ReleaseFile file in plan.files)
+            try File.WriteBytesAtomic(tree + "/" + file.path, ByteBuffer.FromUtf8(file.content), 65536, token);
+        try SdkTools.Stage(request.source, tree + "/R", request.files, token);
+
+        string archive = request.name + "_" + request.version + ".tar.gz";
+        var built = try GitCandidate.Local(root, searchPath, home, ["R", "CMD", "build", "stage"], token);
+        var checked = try GitCandidate.Local(root, searchPath, home,
+            ["R", "CMD", "check", "--no-manual", archive], token);
+        var log = try File.ReadBytes(root + "/" + request.name + ".Rcheck/00check.log", 1048576, token);
+        if (string.Utf8IndexOf(log.DecodeUtf8(), "\nStatus: OK\n", 0) < 0)
+            return Result<string,string>.Failure("cran.review_check_log");
+        return Result<string,string>.Success(archive);
+    }
+}

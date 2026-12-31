@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Composer;
+import PipeLang.Json;
+
+/// <summary>Composer takes the version from the Git tag.</summary>
+public json(snake_case) Record ComposerMetadata {
+    public string name;
+    public string description;
+    public string license;
+    public Dictionary<string,string> requirements json("require");
+    public ComposerAutoload autoload;
+}
+
+public json(snake_case) Record ComposerAutoload {
+    public Dictionary<string,string> prefixes json("psr-4");
+}

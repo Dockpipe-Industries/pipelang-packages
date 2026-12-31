@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.PipeLang;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+import PipeLang.Processes;
+import Publishing.Core;
+
+/// <summary>Prepare source-only releases through the installed PipeLang package manager.</summary>
+public Class PipeLangPublisher {
+    /// <summary>Preview the exact default README and v1 release metadata without filesystem or registry access.</summary>
+    /// <param name="request">A first release or a version increase for a dependency-free source package.</param>
+    /// <param name="token">Cancels validation and bounded JSON encoding.</param>
+    /// <returns>The unsigned release plan or a validation or cancellation result.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        string identity = request.name + "@" + request.version;
+        if (request.ecosystem != "pipelang" || !Format.Identity(identity) || !Format.Safe(request.scope))
+            return Result<ReleasePlan,string>.Failure("pipelang.invalid_identity");
+        if (request.archive_sha256 != "" || request.archive_sha512 != "" || request.archive_url != "")
+            return Result<ReleasePlan,string>.Failure("pipelang.unexpected_archive");
+
+        string source = try SdkSelection.Directory(request, token);
+        var tree = new SourceTree();
+        foreach (string path in request.files) {
+            if (token.IsCancellationRequested)
+                return Result<ReleasePlan,string>.Cancelled("pipelang.cancelled");
+            try tree.Add(path);
+        }
+
+        var authors = List<string>.Empty();
+        authors.Add(request.scope);
+        var metadata = PackageMetadata(request.name, request.version, request.description, authors,
+            request.license, request.repository, request.repository, List<string>.Empty(), "README.md");
+        if (!ReleaseMetadata.Valid(metadata, identity))
+            return Result<ReleasePlan,string>.Failure("pipelang.invalid_metadata");
+
+        string readme = "# " + request.name + "\n\n" + request.description + "\n";
+        var document = ReleaseContract("pipelang.release-metadata.v1", metadata, readme, null, null);
+        var encoded = try ReleaseContractJsonCodec.EncodeOwned(document, 65535, false, token);
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("README.md", readme));
+        files.Add(ReleaseFile("release.json", encoded.DecodeUtf8() + "\n"));
+
+        var steps = List<string>.Empty();
+        if (request.action == "update")
+            steps.Add("Compare the source and public API with " + request.previous + ".");
+        else
+            steps.Add("Check the new package identity and publisher ownership.");
+        steps.Add("Stage the selected files from " + source + " under src in a fresh private project.");
+        steps.Add("Initialize package " + identity + " with the selected SDK.");
+        steps.Add("Pack the unsigned sources and verify the inventory and release metadata.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan("pipelang-production",
+            "No credentials for local preparation. Official releases require the authorized publisher.", files, steps));
+    }
+
+    /// <summary>Run only init and pack in a dedicated staging directory. Discard it on failure or cancellation.</summary>
+    /// <param name="request">Source names relative to the private project's src directory.</param>
+    /// <param name="client">Absolute executable path in the caller's verified SDK.</param>
+    /// <param name="directory">Absolute private directory containing only the selected source tree.</param>
+    /// <param name="token">Cancels package preparation, child processes and verification.</param>
+    /// <returns>Success only when the unsigned package matches the plan and selected source names.</returns>
+    public static Result<void,string> Pack(ReleaseRequest request,
+        string client,
+        string directory,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        if (!PackageClient.Absolute(client) || !PackageClient.Absolute(directory))
+            return Result<void,string>.Failure("pipelang.absolute_paths_required");
+
+        Array<string> initialize = ["package", "init", request.name, "--version", request.version,
+            "--author", request.scope, "--license", request.license, "--repository", request.repository,
+            "--description", request.description];
+        try Execute(client, directory, initialize, token);
+        try Execute(client, directory, ["package", "pack", "--publisher", request.scope], token);
+
+        foreach (ReleaseFile expected in plan.files) {
+            var actual = try File.ReadBytes(directory + "/" + expected.path, 65536, token);
+            if (actual.DecodeUtf8() != expected.content)
+                return Result<void,string>.Failure("pipelang.metadata_mismatch");
+        }
+
+        var bytes = try File.ReadBytes(directory + "/library.json", 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var library = try LibraryDescriptorJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (library.Protocol != "pipelang.source-library.v1" || library.Name != request.name ||
+            library.Version != request.version || library.SourceRoot != "src" ||
+            library.Sources.Count != request.files.Count)
+            return Result<void,string>.Failure("pipelang.descriptor_mismatch");
+
+        var names = Dictionary<string,string>.Empty();
+        foreach (LibrarySource item in library.Sources) {
+            if (names.ContainsKey(item.Path) || !Format.Hash(item.Sha256))
+                return Result<void,string>.Failure("pipelang.invalid_inventory");
+            names.Add(item.Path, item.Sha256);
+        }
+        foreach (string selected in request.files) {
+            if (!names.ContainsKey(selected))
+                return Result<void,string>.Failure("pipelang.source_mismatch");
+        }
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Pass literal arguments without a shell. Reject timeout, truncated output or failed cleanup.</summary>
+    private static Result<void,string> Execute(string client,
+        string directory,
+        Array<string> arguments,
+        CancellationToken token) {
+        var process = Process.Run(client, arguments, directory, 120000, 65536, 4096, token);
+        if (process.outcome == ProcessOutcome.Cancelled || token.IsCancellationRequested)
+            return Result<void,string>.Cancelled("pipelang.cancelled");
+        if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 ||
+            process.cleanupError != 0 || process.stdoutTruncated || process.stderrTruncated)
+            return Result<void,string>.Failure("pipelang.command_failed " + arguments.At(1));
+        return Result<void,string>.Success();
+    }
+}

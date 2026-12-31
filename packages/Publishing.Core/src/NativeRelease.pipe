@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+/// <summary>Verify a native release's shared CMake source layout before preparing review data.</summary>
+public Class NativeRelease {
+    private static bool Identifier(string value) {
+        int length = string.Utf8Length(value);
+        if (length == 0 || length > 80)
+            return false;
+
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            bool digit = code >= 48 && code <= 57;
+            if (!letter && (index == 0 || (!digit && code != 95)))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool LibraryName(string name) {
+        int length = string.Utf8Length(name);
+        if (length == 0 || length > 64 || string.Utf8IndexOf(name, "--", 0) >= 0 ||
+            string.ByteAtOr(name, length - 1, -1) == 45)
+            return false;
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(name, index, -1);
+            bool letter = code >= 97 && code <= 122;
+            bool digit = code >= 48 && code <= 57;
+            if (!letter && (index == 0 || (!digit && code != 45)))
+                return false;
+        }
+        return name != "core" && name != "default" && name != "vcpkg" && name != "con";
+    }
+
+    /// <summary>Check archive location, license, public header, shared target and installed config.</summary>
+    /// <param name="request">A validated request with a Package::target scope and source directory.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The CMake package name, an input error or cancellation.</returns>
+    public static Result<string,string> Validate(ReleaseRequest request, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<string,string>.Cancelled("native.cancelled");
+        if (!LibraryName(request.name) || request.files.Count != 0 ||
+            !ReleasePolicy.ValidArchiveUrl(request.archive_url))
+            return Result<string,string>.Failure("native.invalid_source");
+
+        int separator = string.Utf8IndexOf(request.scope, "::", 0);
+        if (separator <= 0)
+            return Result<string,string>.Failure("native.invalid_cmake_scope");
+        string packageName = string.Utf8Slice(request.scope, 0, separator);
+        string library = string.Utf8Slice(request.scope, separator + 2, string.Utf8Length(request.scope) - separator - 2);
+        if (!Identifier(packageName) || !Identifier(library))
+            return Result<string,string>.Failure("native.invalid_cmake_scope");
+
+        var license = try File.ReadBytes(request.source + "/LICENSE", 262144, token);
+        var header = try File.ReadBytes(request.source + "/" + request.name + ".h", 1048576, token);
+        var source = try File.ReadBytes(request.source + "/CMakeLists.txt", 262144, token);
+        string cmake = source.DecodeUtf8();
+        if (license.Length == 0 || header.Length == 0 ||
+            string.Utf8IndexOf(cmake, "add_library(" + library + " SHARED ", 0) < 0 ||
+            string.Utf8IndexOf(cmake, packageName + "Config.cmake", 0) < 0 ||
+            string.Utf8IndexOf(cmake, "NAMESPACE " + packageName + "::", 0) < 0)
+            return Result<string,string>.Failure("native.incompatible_source_tree");
+        return Result<string,string>.Success(packageName);
+    }
+}

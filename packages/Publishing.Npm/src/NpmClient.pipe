@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+
+/// <summary>One disposable installation and its local dependency resolutions.</summary>
+public json(identity) Record NpmClient {
+    public bool privatePackage json("private");
+    public Dictionary<string,string> dependencies;
+    public Dictionary<string,string>? resolutions;
+    public PnpmOptions? pnpm;
+}

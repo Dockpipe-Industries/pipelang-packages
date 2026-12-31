@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.NuGet;
+
+import PipeLang.Json;
+import Publishing.Core;
+
+/// <summary>Plan a NuGet package from a caller-selected list of C# files.</summary>
+public Class NuGetPublisher {
+    private static bool ValidId(string name) {
+        int size = string.Utf8Length(name);
+        if (size == 0 || size > 100 || !ReleasePolicy.ValidPackageName(name))
+            return false;
+
+        int first = string.ByteAtOr(name, 0, -1);
+        bool letter = (first >= 65 && first <= 90) || (first >= 97 && first <= 122);
+        return letter && string.ByteAtOr(name, size - 1, -1) != 46 &&
+            string.Utf8IndexOf(name, "..", 0) < 0;
+    }
+
+    /// <summary>Validate the request and return the project directory name for the manifest.</summary>
+    public static Result<string,string> Validate(ReleaseRequest request, CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != "nuget" || !ValidId(request.name))
+            return Result<string,string>.Failure("nuget.invalid_identity");
+
+        if (request.scope != "" && !ValidId(request.scope))
+            return Result<string,string>.Failure("nuget.invalid_assembly_name");
+
+        string source = try SdkSelection.Directory(request, token);
+        foreach (string path in request.files) {
+            int size = string.Utf8Length(path);
+            if (size < 4 || string.Utf8IndexOf(path, "/", 0) >= 0 ||
+                string.Utf8Slice(path, size - 3, 3) != ".cs")
+                return Result<string,string>.Failure("nuget.expected_csharp_file");
+        }
+
+        return Result<string,string>.Success(source);
+    }
+
+    /// <summary>Produce a local schema 1 SDK release manifest without invoking MSBuild.</summary>
+    /// <param name="request">NuGet identity, version and explicit top-level C# inputs.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A local candidate plan, a validation or encoding error, or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+        string source = try Validate(request, token);
+        var targets = List<NuGetTarget>.Empty();
+        string? scope = null;
+        if (request.scope != "")
+            scope = request.scope;
+        targets.Add(NuGetTarget("nuget", request.name, source, request.files, scope));
+        var manifest = NuGetManifest(1, request.version, targets);
+        var encoded = try NuGetManifestJsonCodec.EncodeOwned(manifest, 262144, false, token);
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("sdk-release.json", encoded.DecodeUtf8()));
+
+        var steps = List<string>.Empty();
+        if (request.action == "create")
+            steps.Add("Confirm NuGet ID availability, prefix ownership and the intended package owner.");
+        else
+            steps.Add("Verify ownership and compare the public assembly API with " + request.previous + ".");
+        if (request.scope != "")
+            steps.Add("Verify that package " + request.name + " supplies " + request.scope + ".dll.");
+        steps.Add("Place sdk-release.json beside " + source + "/ in a clean copy and check every selected file.");
+        steps.Add("Pack and restore from a local feed with .NET 8. Review the .nupkg metadata and test a clean consumer.");
+        steps.Add("For the optional sdk-publish dry-run, compare the NuGet install receipt and digest in report.json.");
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://www.nuget.org",
+            "NuGet.org package owner or authorized organization member", files, steps));
+    }
+
+    /// <summary>Build an offline candidate and return only the verified archive basename.</summary>
+    /// <param name="request">Trusted local project and selected package inputs.</param>
+    /// <param name="directory">Empty private absolute workspace dedicated to this attempt.</param>
+    /// <param name="searchPath">Explicit absolute executable search directories separated by colons.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Verified filename, an error, or cancellation. Discard the workspace on failure.</returns>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string directory,
+        string searchPath,
+        CancellationToken token) {
+        return NuGetBuild.Verify(request, directory, searchPath, token);
+    }
+}
