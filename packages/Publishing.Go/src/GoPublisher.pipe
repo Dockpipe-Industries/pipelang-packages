@@ -20,6 +20,18 @@ public Class GoPublisher {
         string device = segment;
         if (dot > 0)
             device = string.Utf8Slice(segment, 0, dot);
+        // Only the stem before the first dot participates in Windows short names.
+        int length = string.Utf8Length(device);
+        int cursor = length;
+        while (cursor > 0) {
+            int digitCode = string.ByteAtOr(device, cursor - 1, -1);
+            if (digitCode < 48 || digitCode > 57)
+                break;
+            cursor = cursor - 1;
+        }
+        if (cursor > 0 && cursor < length && string.ByteAtOr(device, cursor - 1, -1) == 126)
+            return false;
+
         device = Format.Fold(device);
         if (device == "con" || device == "prn" || device == "aux" || device == "nul")
             return false;

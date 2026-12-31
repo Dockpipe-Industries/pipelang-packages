@@ -48,6 +48,10 @@ public Class Entry {
         try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(declaration + "  replace\tfoo => ../foo\n"), 1024, token);
         if (!GoPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("indented replacement accepted");
+        request.name = "${name}/source~12.go";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module ${request.name}\n"), 1024, token);
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("Windows short name accepted");
         request.name = "${name}/CoM1.txt";
         try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module ${request.name}\n"), 1024, token);
         if (!GoPublisher.Prepare(request, token).IsFailure)
