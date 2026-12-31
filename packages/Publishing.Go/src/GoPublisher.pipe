@@ -2,6 +2,7 @@
 module Publishing.Go;
 
 import PipeLang.Json;
+import PipeLang.Packages;
 import Publishing.Core;
 
 /// <summary>Prepare one Go module release for the repository owner.</summary>
@@ -15,14 +16,65 @@ public Class GoPublisher {
         if (size == 0 || string.StartsWith(segment, ".") || string.ByteAtOr(segment, size - 1, -1) == 46)
             return false;
 
+        int dot = string.Utf8IndexOf(segment, ".", 0);
+        string device = segment;
+        if (dot > 0)
+            device = string.Utf8Slice(segment, 0, dot);
+        device = Format.Fold(device);
+        if (device == "con" || device == "prn" || device == "aux" || device == "nul")
+            return false;
+        if (string.Utf8Length(device) == 4 && (string.StartsWith(device, "com") || string.StartsWith(device, "lpt"))) {
+            int number = string.ByteAtOr(device, 3, -1);
+            if (number >= 49 && number <= 57)
+                return false;
+        }
+
         for (int index = 0; index < size; index = index + 1) {
             int code = string.ByteAtOr(segment, index, -1);
             bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
             bool digit = code >= 48 && code <= 57;
-            if (!letter && !digit && code != 46 && code != 95 && code != 45)
+            if (!letter && !digit && code != 46 && code != 95 && code != 45 && code != 126)
                 return false;
         }
         return true;
+    }
+
+    private static bool VersionSuffix(string segment) {
+        int size = string.Utf8Length(segment);
+        if (size < 2 || !string.StartsWith(segment, "v"))
+            return false;
+        for (int index = 1; index < size; index = index + 1) {
+            int code = string.ByteAtOr(segment, index, -1);
+            if (code != 46 && (code < 48 || code > 57))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool ReviewDirectives(string manifest) {
+        int size = string.Utf8Length(manifest);
+        int position = 0;
+        while (position < size) {
+            int end = string.Utf8IndexOf(manifest, "\n", position);
+            if (end < 0)
+                end = size;
+            int start = position;
+            while (start < end && Space(manifest, start))
+                start = start + 1;
+            int limit = start;
+            while (limit < end && !Space(manifest, limit) && string.ByteAtOr(manifest, limit, -1) != 40)
+                limit = limit + 1;
+            string word = string.Utf8Slice(manifest, start, limit - start);
+            if (word == "replace" || (word == "module" && position > 0))
+                return true;
+            position = end + 1;
+        }
+        return false;
+    }
+
+    private static bool Space(string manifest, int offset) {
+        int code = string.ByteAtOr(manifest, offset, -1);
+        return code == 32 || code == 9 || code == 13;
     }
 
     private static Result<string,string> TagPrefix(ReleaseRequest request) {
@@ -51,8 +103,7 @@ public Class GoPublisher {
                     return Result<string,string>.Failure("go.major_suffix_mismatch");
                 if (suffixed)
                     return Result<string,string>.Success(string.Utf8Slice(request.name, start, offset - start));
-                int second = string.ByteAtOr(segment, 1, -1);
-                if (string.StartsWith(segment, "v") && second >= 48 && second <= 57)
+                if (VersionSuffix(segment))
                     return Result<string,string>.Failure("go.unexpected_major_suffix");
                 return Result<string,string>.Success(string.Utf8Slice(request.name, start, end - start) + "/");
             }
@@ -76,17 +127,17 @@ public Class GoPublisher {
         string declaration = "module " + request.name;
         if (!string.StartsWith(manifest, declaration + "\n") && !string.StartsWith(manifest, declaration + "\r\n"))
             return Result<ReleasePlan,string>.Failure("go.module_mismatch");
-        if (string.Utf8IndexOf(manifest, "\nreplace", 0) >= 0 || string.Utf8IndexOf(manifest, "\nmodule ", 0) >= 0)
+        if (ReviewDirectives(manifest))
             return Result<ReleasePlan,string>.Failure("go.review_directives");
 
         string directory = ".";
         if (prefix != "")
             directory = string.Utf8Slice(prefix, 0, string.Utf8Length(prefix) - 1);
-        string tag = prefix + "v" + request.version;
+        string tag = "${prefix}v${request.version}";
         string previousTag = "";
         if (request.action == "update")
-            previousTag = prefix + "v" + request.previous;
-        string consumer = request.name + "@v" + request.version;
+            previousTag = "${prefix}v${request.previous}";
+        string consumer = "${request.name}@v${request.version}";
         var release = ModuleRelease(request.name, directory, tag, previousTag, consumer);
         var encoded = try ModuleReleaseJsonCodec.EncodeOwned(release, 16384, false, token);
         var files = List<ReleaseFile>.Empty();

@@ -31,6 +31,9 @@ public Class Entry {
         if (!CRANPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("accepted a second DCF field");
         request.description = description;
+        request.scope = "function";
+        if (!CRANPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("reserved R export accepted");
         request.scope = "report)\nexport(other";
         if (!CRANPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("accepted a second export");

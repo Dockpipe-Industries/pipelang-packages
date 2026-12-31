@@ -44,6 +44,10 @@ public Class CRANPublisher {
         try ReleasePolicy.Validate(request, token);
         if (request.ecosystem != "cran" || !Identifier(request.name, false) || !Identifier(request.scope, true))
             return Result<ReleasePlan,string>.Failure("cran.invalid_identity");
+        string reserved = " if else repeat while function for in next break TRUE FALSE NULL Inf NaN NA " +
+            "NA_integer_ NA_real_ NA_complex_ NA_character_ ";
+        if (string.Utf8IndexOf(reserved, " " + request.scope + " ", 0) >= 0)
+            return Result<ReleasePlan,string>.Failure("cran.reserved_export");
         if (!Paragraph(request.description) || request.archive_sha256 != "" ||
             request.archive_sha512 != "" || request.archive_url != "")
             return Result<ReleasePlan,string>.Failure("cran.invalid_metadata");

@@ -88,13 +88,13 @@ public Class GitCandidate {
     public static Result<void,string> Bundle(ReleaseRequest request,
         string root,
         string filename,
+        string path,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         if (!Format.Safe(filename))
             return Result<void,string>.Failure("publishing.invalid_filename");
         string tree = root + "/tree";
         string home = root + "/home";
-        string path = "/usr/bin:/bin";
         var initialized = try Local(tree, path, home, ["git", "init", "--template=", "--initial-branch=main"], token);
         var staged = try Local(tree, path, home, ["git", "add", "--", "."], token);
         var committed = try Local(tree, path, home, ["git", "-c", "user.name=SDK dry run", "-c", "user.email=local@example.invalid",

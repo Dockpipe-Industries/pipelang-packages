@@ -111,6 +111,9 @@ public Class Distribution {
         ReleaseTarget target,
         string directory,
         CancellationToken token) {
+        // Inspect npm's verified staging tree, never a second read of mutable inputs.
+        if (target.kind == "npm")
+            request.source = "${directory}/stage";
         var plan = try Registry.Prepare(request, token);
         var installs = List<string>.Empty();
         bool isPrivate = false;
@@ -202,13 +205,19 @@ public Class Distribution {
             if (candidate.name != target.name || candidate.kind != target.kind || string.Utf8IndexOf(candidate.filename, "/", 0) >= 0)
                 return Result<void,string>.Failure("publishing.wrong_artifact");
             string source = directory + "/" + candidate.filename;
-            var copied = try Host.Execute("ln", ["--", source, bundle + "/" + candidate.filename], token);
+            string folder = "target${artifacts.Count}";
+            string destination = "${bundle}/${folder}";
+            var system = new SystemProjectFiles();
+            try system.EnsureDirectory(destination, token);
+            var copied = try Host.Execute("ln", ["--", source, "${destination}/${candidate.filename}"], token);
             if (candidate.readiness.HasValue) {
                 string review = candidate.filename + ".readiness.json";
                 if (candidate.readiness.Value != review)
                     return Result<void,string>.Failure("publishing.wrong_review");
-                var linked = try Host.Execute("ln", ["--", directory + "/" + review, bundle + "/" + review], token);
+                var linked = try Host.Execute("ln", ["--", "${directory}/${review}", "${destination}/${review}"], token);
+                candidate.readiness = "${folder}/${review}";
             }
+            candidate.filename = "${folder}/${candidate.filename}";
             artifacts.Add(candidate);
         }
         var report = DryRunReport(1, "dry-run", false, release.version, artifacts);

@@ -47,6 +47,14 @@ public Class Entry {
         if (!PubPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("invalid package name accepted");
         request.name = "sample_reports";
+        request.name = "import";
+        if (!PubPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("reserved import accepted");
+        request.name = "await";
+        if (!PubPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("reserved await accepted");
+        request.name = "async";
+        var allowed = try PubPublisher.Prepare(request, token);
         request.name = "class";
         if (!PubPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("reserved Dart keyword accepted");

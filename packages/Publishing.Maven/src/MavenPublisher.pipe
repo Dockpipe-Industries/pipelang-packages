@@ -16,7 +16,7 @@ public Class MavenPublisher {
             int code = string.ByteAtOr(value, index, -1);
             bool letter = code >= 97 && code <= 122;
             bool digit = code >= 48 && code <= 57;
-            if (first && !letter && (group || index == 0 || !digit))
+            if (first && !letter && (group || !digit))
                 return false;
             if (!letter && !digit && code != 46 && (group || code != 45))
                 return false;
@@ -53,6 +53,7 @@ public Class MavenPublisher {
 
     private static string Pom(ReleaseRequest request) {
         string repository = Text(request.repository);
+        string cloneUrl = Text(ReleasePolicy.GitUrl(request.repository));
         int ownerStart = string.Utf8Length("https://github.com/");
         int ownerEnd = string.Utf8IndexOf(request.repository, "/", ownerStart);
         string owner = string.Utf8Slice(request.repository, ownerStart, ownerEnd - ownerStart);
@@ -76,8 +77,8 @@ public Class MavenPublisher {
             "      <url>https://github.com/" + Text(owner) + "</url>\n" +
             "    </developer>\n  </developers>\n";
         return document + "  <scm>\n" +
-            "    <connection>scm:git:" + repository + ".git</connection>\n" +
-            "    <developerConnection>scm:git:" + repository + ".git</developerConnection>\n" +
+            "    <connection>scm:git:" + cloneUrl + "</connection>\n" +
+            "    <developerConnection>scm:git:" + cloneUrl + "</developerConnection>\n" +
             "    <url>" + repository + "</url>\n" +
             "  </scm>\n</project>\n";
     }
@@ -98,6 +99,9 @@ public Class MavenPublisher {
             return Result<ReleasePlan,string>.Failure("maven.expected_github_repository");
         for (int index = 0; index < string.Utf8Length(request.description); index = index + 1) {
             int code = string.ByteAtOr(request.description, index, -1);
+            if (code == 239 && string.ByteAtOr(request.description, index + 1, -1) == 191 &&
+                string.ByteAtOr(request.description, index + 2, -1) >= 190)
+                return Result<ReleasePlan,string>.Failure("maven.invalid_xml");
             if (code < 32 && code != 9 && code != 10 && code != 13)
                 return Result<ReleasePlan,string>.Failure("maven.invalid_xml");
         }

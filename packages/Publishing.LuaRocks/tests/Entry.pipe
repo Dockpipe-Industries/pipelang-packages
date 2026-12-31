@@ -36,6 +36,9 @@ public Class Entry {
         var update = try LuaRocksPublisher.Prepare(request, token);
         if (update.files.At(0).path != "testpipe-1.1.0-1.rockspec")
             return Result<void,string>.Failure("incorrect LuaRocks update");
+        request.scope = "testpipe-1.1.0-1.rockspec/src";
+        if (!LuaRocksPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("rockspec directory collision accepted");
         request.scope = "../outside";
         if (!LuaRocksPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("unsafe scope accepted");

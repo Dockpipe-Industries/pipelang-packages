@@ -60,10 +60,12 @@ public Class LuaRocksPublisher {
         string tag = "v" + request.version;
         string revision = request.version + "-1";
         string filename = request.name + "-" + revision + ".rockspec";
+        if (request.scope == filename || string.StartsWith(request.scope, filename + "/"))
+            return Result<ReleasePlan,string>.Failure("luarocks.scope_collision");
         string spec = "rockspec_format = \"3.0\"\n" +
             "package = \"" + request.name + "\"\n" +
             "version = \"" + revision + "\"\n" +
-            "source = { url = \"git+" + request.repository + ".git\", tag = \"" + tag + "\" }\n" +
+            "source = { url = \"git+" + ReleasePolicy.GitUrl(request.repository) + "\", tag = \"" + tag + "\" }\n" +
             "description = {\n" +
             "   summary = \"" + request.description + "\",\n" +
             "   homepage = \"" + request.repository + "\",\n" +

@@ -15,7 +15,8 @@ public Class NuGetBuild {
             "    <NuGetAudit>false</NuGetAudit>\n" +
             "    <UseSharedCompilation>false</UseSharedCompilation>\n";
         if (consumer)
-            return header + "    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>\n  </PropertyGroup>\n" +
+            return header + "    <PackageId>" + name + ".LocalConsumer</PackageId>\n" +
+                "    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>\n  </PropertyGroup>\n" +
                 "  <ItemGroup>\n    <PackageReference Include=\"" + name + "\" Version=\"[" +
                 version + "]\" />\n  </ItemGroup>\n</Project>\n";
 

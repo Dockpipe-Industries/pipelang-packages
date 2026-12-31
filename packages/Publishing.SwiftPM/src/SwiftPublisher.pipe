@@ -80,7 +80,7 @@ public Class SwiftPublisher {
             return Result<string,string>.Failure("swiftpm.manifest_changed");
 
         string filename = name + "-" + request.version + ".bundle";
-        try GitCandidate.Bundle(request, root, filename, token);
+        try GitCandidate.Bundle(request, root, filename, searchPath, token);
         string client = root + "/client";
         string home = root + "/home";
         string manifest = "// swift-tools-version: 5.7\nimport PackageDescription\n" +

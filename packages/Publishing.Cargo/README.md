@@ -41,8 +41,8 @@ crate, inspect the change and run the local checks.
 ```sh
 cargo generate-lockfile --offline
 cargo test --locked --offline
-cargo package --list --offline
-cargo package --locked --offline
+cargo package --list --offline --allow-dirty
+cargo package --locked --offline --allow-dirty
 ```
 
 Verify a separate consumer with a path dependency on the extracted crate

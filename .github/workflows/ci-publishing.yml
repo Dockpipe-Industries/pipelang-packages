@@ -141,9 +141,9 @@ jobs:
           driver="$WORK/bin/publishing-driver"
           "$driver" dry-run sdk "$WORK/fixture" release.json "$WORK/results" \
             /usr/bin:/bin - "$WORK/sdk/bin/pipelang" "$driver"
-          archive=results/release/Local.Example-0.1.0.tar.gz
+          archive=results/release/target0/Local.Example-0.1.0.tar.gz
           hash=$(sha256sum "$archive" | cut -d' ' -f1)
-          jq -e --arg hash "$hash" --arg file "$(basename "$archive")" '
+          jq -e --arg hash "$hash" --arg file "${archive#results/release/}" '
             .mode == "dry-run" and .published == false and (.artifacts | length) == 1 and
             .artifacts[0].filename == $file and .artifacts[0].sha256 == $hash
           ' results/release/report.json

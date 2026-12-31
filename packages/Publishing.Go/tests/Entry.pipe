@@ -41,6 +41,18 @@ public Class Entry {
 
         request.action = "create";
         request.previous = "";
+        request.name = "${name}/v2tools~api";
+        string declaration = "module ${request.name}\n";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(declaration), 1024, token);
+        var nested = try GoPublisher.Prepare(request, token);
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(declaration + "  replace\tfoo => ../foo\n"), 1024, token);
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("indented replacement accepted");
+        request.name = "${name}/CoM1.txt";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module ${request.name}\n"), 1024, token);
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("Windows device accepted");
+        request.name = name;
         request.version = "2.0.0";
         if (!GoPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("missing major suffix accepted");

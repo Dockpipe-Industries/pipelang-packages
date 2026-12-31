@@ -53,6 +53,11 @@ public Class Entry {
         if (!MavenPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("invalid namespace accepted");
         request.scope = "com.dockpipe";
+        request.name = "3d-library";
+        request.repository = "https://github.com/Example/Reports.git";
+        var numbered = try MavenPublisher.Prepare(request, token);
+        if (string.Utf8IndexOf(numbered.files.At(0).content, ".git.git", 0) >= 0)
+            return Result<void,string>.Failure("duplicate Git suffix");
         request.description = "$" + "{project.version}";
         if (!MavenPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("Maven interpolation accepted");
