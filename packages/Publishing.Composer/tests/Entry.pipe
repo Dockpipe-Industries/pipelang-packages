@@ -19,6 +19,13 @@ public Class Entry {
         request.scope = "Not-A-Namespace";
         if (!ComposerPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("invalid PHP namespace accepted");
+        request.scope = "Acme\\Sdk";
+        var nested = try ComposerPublisher.Prepare(request, token);
+        if (string.Utf8IndexOf(nested.files.At(0).content, "Acme\\\\Sdk\\\\", 0) < 0)
+            return Result<void,string>.Failure("lost PSR-4 namespace hierarchy");
+        request.scope = "Acme\\\\Sdk";
+        if (!ComposerPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("empty namespace component accepted");
         request.scope = "TestPipe";
         var bundle = try ComposerPublisher.Build(request, args.At(1), args.At(2), token);
         if (bundle != "dockpipe--testpipe-sdk-1.0.0.bundle")

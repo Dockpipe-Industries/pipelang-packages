@@ -49,3 +49,9 @@ Inspect the final package metadata, license and native prerequisites.
 The builder creates a local candidate only. Follow the
 [NuGet publishing guide](https://learn.microsoft.com/en-us/nuget/nuget-org/publish-a-package)
 for a separately approved release.
+
+The isolated consumer appends `.LocalConsumer` to its package and assembly
+identities. This keeps the smoke test independent even if the package is
+named `Sdk`, the same as the generated project file. A candidate with
+`name` set to `Sdk` and `scope` set to `TestPipe` must still install
+`TestPipe.dll` from the local feed.

@@ -36,13 +36,23 @@ public Class ComposerPublisher {
         return length > 0;
     }
 
+    private static bool ValidNamespace(string value) {
+        if (string.Utf8Length(value) > 512)
+            return false;
+        foreach (string part in Format.Fields(value, "\\")) {
+            if (!NamespacePart(part))
+                return false;
+        }
+        return value != "";
+    }
+
     /// <summary>Map a configurable namespace to root-relative PHP sources.</summary>
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         var directory = try SdkSelection.Directory(request, token);
         var identity = Format.Fields(request.name, "/");
         if (request.ecosystem != "composer" || identity.Count != 2 || !Component(identity.At(0), false) ||
-            !Component(identity.At(1), true) || !NamespacePart(request.scope) || string.Utf8Length(request.name) > 96)
+            !Component(identity.At(1), true) || !ValidNamespace(request.scope) || string.Utf8Length(request.name) > 96)
             return Result<ReleasePlan,string>.Failure("composer.invalid_identity");
         foreach (string file in request.files) {
             if (!Format.Safe(file) || string.Utf8Length(file) < 5 ||
