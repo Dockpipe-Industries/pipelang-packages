@@ -118,6 +118,9 @@ public Class Analysis {
         }
         if (accepted.Length > 0)
             history.Append(accepted);
+        // Filling the last slot is sufficient to stop paging. Truncation
+        // requires evidence that a distinct match was actually omitted.
+        full = full || request.Count + indices.Count == request.Limit;
         return Result<Matches,string>.Success(Matches(indices, truncated, full, history.DecodeUtf8()));
     }
 

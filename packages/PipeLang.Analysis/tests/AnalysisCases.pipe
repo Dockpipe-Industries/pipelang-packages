@@ -42,6 +42,14 @@ public Class AnalysisCases {
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         try CheckContinuation(token);
         var point = Location(2, "src/example.pipe", 3);
+        var batch = List<Candidate>.Empty();
+        batch.Add(Candidate(point, "", 0));
+        var exact = try Analysis.Select(Query(1, 1, false, false, "", false, batch, "", 0), token);
+        if (!exact.Full || exact.Truncated || exact.Indices.Count != 1)
+            return Result<void,string>.Failure("analysis.exact_limit");
+        var replay = try Analysis.Select(Query(1, 1, false, false, "", false, batch, exact.Seen, 1), token);
+        if (!replay.Full || replay.Truncated || replay.Indices.Count != 0)
+            return Result<void,string>.Failure("analysis.full_duplicate");
         var points = List<Location>.Empty();
         points.Add(point);
         var locations = Locations(points, false);
