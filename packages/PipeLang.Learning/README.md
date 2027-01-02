@@ -1,6 +1,6 @@
 # PipeLang.Learning
 
-Version 0.1.0 provides bounded binary counts and smoothed estimates. A consumer owns feature extraction,
+Version 0.1.1 provides bounded binary counts and smoothed estimates. A consumer owns feature extraction,
 admission, partitioning, deduplication and proof of disjoint shards. Merge
 only known outcomes within a category. Omit unknown outcomes.
 The 200,000 observation limit keeps integer basis-point arithmetic bounded.

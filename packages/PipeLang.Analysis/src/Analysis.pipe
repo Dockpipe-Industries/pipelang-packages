@@ -5,6 +5,8 @@ import PipeLang.Json;
 
 /// <summary>Provider-independent selection over canonical workspace locations.</summary>
 public Class Analysis {
+    private const int MaximumSeenBytes = 262144;
+
     /// <summary>Check workspace-relative paths and nonnegative positions.</summary>
     public static bool Valid(Location point) {
         return ValidAfter(point, "");
@@ -33,13 +35,16 @@ public Class Analysis {
     /// <summary>Keep the first matching occurrence. A duplicate at the limit does not truncate the result.</summary>
     public static Result<Matches,string> Select(Query request, CancellationToken token) {
         if (request.Version != 1 || request.Limit < 1 || request.Limit > 100 || request.Items.Count > 32 ||
-            request.Count < 0 || request.Count > request.Limit || string.Utf8Length(request.Seen) > 262144)
+            request.Count < 0 || request.Count > request.Limit || string.Utf8Length(request.Seen) > MaximumSeenBytes)
             return Result<Matches,string>.Failure("analysis.invalid_query");
+
         var indices = List<int>.Empty();
         bool truncated = request.Truncated;
+
         var history = ByteBuffer.FromUtf8(request.Seen);
         var newline = ByteBuffer.FromUtf8("\n");
         var accepted = ByteBuffer.Empty();
+
         int rows = 0;
         bool checkDistinct = false;
         var distinct = Dictionary<string,bool>.Empty();
@@ -53,36 +58,45 @@ public Class Analysis {
                 continue;
             if (!ValidAfter(item.Point, checkedFile))
                 continue;
+
             checkedFile = item.Point.File;
+
             if (request.Symbols && (item.NameUnits < 0 || item.NameUnits > 512)) {
                 truncated = true;
                 continue;
             }
+
             string name = "";
             int character = item.Point.Character;
             if (request.Symbols)
                 name = item.Name;
             if (request.Citations)
                 character = 0;
+
             var identity = Identity(item.Point.File, item.Point.Line, character, name);
             var encoded = try IdentityJsonCodec.EncodeOwned(identity, 8192, false, token);
             var needle = newline;
             needle.Append(encoded);
             needle.Append(newline);
+
             if (accepted.IndexOf(needle, 0) >= 0)
                 continue;
 
             int match = history.IndexOf(needle, 0);
+
             // Validate only as far as the first match. A valid continuation
             // never needs an index, even when every candidate is new.
             while (cursor >= 0 && (match < 0 || cursor <= match)) {
                 if (token.IsCancellationRequested)
                     return Result<Matches,string>.Cancelled("json.cancelled");
+
                 int start = cursor + 1;
                 cursor = history.IndexOf(newline, start);
                 int length = cursor - start;
+
                 if (length <= 0 || length > 8192)
                     continue;
+
                 if (!checkDistinct) {
                     rows = rows + 1;
                     if (rows > 100) {
@@ -100,9 +114,14 @@ public Class Analysis {
                     distinct.Add(prior, true);
                 }
             }
+
             if (match >= 0)
                 continue;
-            if (indices.Count + request.Count == request.Limit) {
+
+            // Keep every successful continuation admissible on the next call.
+            // Include both delimiters and count encoded bytes, not UTF-16 positions.
+            if (indices.Count + request.Count == request.Limit ||
+                history.Length + accepted.Length + needle.Length > MaximumSeenBytes) {
                 truncated = true;
                 full = true;
                 break;
@@ -111,8 +130,14 @@ public Class Analysis {
             accepted.Append(needle);
             indices.Add(index);
         }
+
         if (accepted.Length > 0)
             history.Append(accepted);
+
+        // Filling the last slot is sufficient to stop paging. Truncation
+        // requires evidence that a distinct match was actually omitted.
+        full = full || request.Count + indices.Count == request.Limit;
+
         return Result<Matches,string>.Success(Matches(indices, truncated, full, history.DecodeUtf8()));
     }
 
@@ -164,6 +189,7 @@ public Class Analysis {
             return Result<Resolution,string>.Success(Resolution("partial", empty));
         if (facts.Definition.Items.Count == 0)
             return Result<Resolution,string>.Success(Resolution("unavailable", empty));
+
         return Result<Resolution,string>.Success(Resolution("definitions-and-references", combined.Value.Items));
     }
 }

@@ -41,7 +41,7 @@ The platform job checks PipeLang.Analysis using the JSON library from
 each platform's pinned SDK. PipeLang.Learning has no imports and uses
 the standalone model check. The two packages have no registry dependencies.
 Their manifests pin the Linux x64 SDK used for production packaging.
-Use the verified SDK from `sdk-dev-897107e70cc989539db9467b59b09bbaae5a8f0b`
+Use the verified SDK from `sdk-dev-e2f4dab806f4719befc6824474fece38a6eab48f`
 for `pipelang package pack --publisher pipelang` in a clean copy of each
 package. CI checks source compatibility separately with its platform SDKs.
 The 0.1.0 releases are immutable. Use a new version for changes.
