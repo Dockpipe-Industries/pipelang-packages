@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Driver;
+import PipeLang.Json;
+
+/// <summary>Schema 1 release selection. Targets share a stable version.</summary>
+public json(snake_case) Record ReleaseManifest {
+    public int schema;
+    public string version;
+    public List<ReleaseTarget> targets;
+}
+
+public Record ReleaseTarget {
+    public string kind;
+    public string name;
+    public string source;
+    public List<string> files;
+    public List<string>? consumers;
+    public string? scope;
+    public string? repository;
+    public string? description;
+    public string? license;
+    public PublisherPolicy? publisher;
+}

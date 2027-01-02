@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: Apache-2.0
+module GoTests;
+
+import PipeLang.Json;
+import Publishing.Core;
+import Publishing.Go;
+
+public Class Entry {
+    /// <summary>Check nested module tags, major suffixes, identity and update safety.</summary>
+    /// <param name="args">One empty fixture directory.</param>
+    /// <param name="token">Caller cancellation.</param>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        string name = "github.com/example/sample/sdk/go";
+        var request = ReleaseRequest(1, Ecosystem.Go, ReleaseAction.Create, name, "1.0.0", "",
+            "https://github.com/example/sample", "Sample SDK", "MIT", args.At(0),
+            "", "", "", "", List<string>.Empty());
+
+        if (token.IsCancellationRequested) {
+            if (!GoPublisher.Prepare(request, token).IsCancelled)
+                return Result<void,string>.Failure("publisher cancellation lost");
+
+            return Result<void,string>.Cancelled("publishing.cancelled");
+        }
+
+        string path = request.source + "/go.mod";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module " + name + "\n\ngo 1.20\n"), 1024, token);
+
+        var first = try GoPublisher.Prepare(request, token);
+        var limits = new JsonReadLimits { inputBytes = 16384 };
+        var release = try ModuleReleaseJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(first.files.At(0).content),
+            limits, true, token);
+
+        if (release.Tag != "sdk/go/v1.0.0" || release.PreviousTag != "" ||
+            release.Consumer != name + "@v1.0.0")
+            return Result<void,string>.Failure("incorrect initial Go release");
+
+        request.action = ReleaseAction.Update;
+        request.previous = request.version;
+        request.version = "1.1.0";
+
+        var next = try GoPublisher.Prepare(request, token);
+        var update = try ModuleReleaseJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(next.files.At(0).content),
+            limits, true, token);
+
+        if (update.PreviousTag != release.Tag || update.Tag != "sdk/go/v1.1.0")
+            return Result<void,string>.Failure("incorrect Go update");
+
+        request.action = ReleaseAction.Create;
+        request.previous = "";
+        request.name = "${name}/v2tools~api";
+
+        string declaration = "module ${request.name}\n";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(declaration), 1024, token);
+
+        var nested = try GoPublisher.Prepare(request, token);
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(declaration + "  replace\tfoo => ../foo\n"), 1024, token);
+
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("indented replacement accepted");
+
+        request.name = "${name}/source~12.go";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module ${request.name}\n"), 1024, token);
+
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("Windows short name accepted");
+
+        request.name = "${name}/CoM1.txt";
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module ${request.name}\n"), 1024, token);
+
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("Windows device accepted");
+
+        request.name = name;
+        request.version = "2.0.0";
+
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("missing major suffix accepted");
+
+        request.name = name + "/v2";
+        if (!GoPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("wrong go.mod accepted");
+
+        try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("module " + request.name + "\n"), 1024, token);
+        var second = try GoPublisher.Prepare(request, token);
+        var major = try ModuleReleaseJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(second.files.At(0).content),
+            limits, true, token);
+
+        if (major.Tag != "sdk/go/v2.0.0")
+            return Result<void,string>.Failure("module suffix duplicated in tag");
+
+        return Result<void,string>.Success();
+    }
+}

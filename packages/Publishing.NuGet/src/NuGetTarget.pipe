@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.NuGet;
+
+import PipeLang.Json;
+
+/// <summary>One explicit source selection in an SDK release manifest.</summary>
+public json(snake_case) Record NuGetTarget {
+    public string kind;
+    public string name;
+    public string source;
+    public List<string> files;
+    public string? scope;
+}

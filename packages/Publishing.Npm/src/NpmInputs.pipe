@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Validate trusted ESM metadata separately from archive operations.</summary>
+public Class NpmInputs {
+    private static bool Exact(string version) {
+        if (string.Utf8Length(version) > 26)
+            return false;
+
+        var parts = Format.Fields(version, ".");
+        if (parts.Count != 3)
+            return false;
+
+        foreach (string part in parts) {
+            int size = string.Utf8Length(part);
+            if (size == 0 || size > 8 || (size > 1 && string.StartsWith(part, "0")))
+                return false;
+
+            for (int index = 0; index < size; index = index + 1) {
+                int code = string.ByteAtOr(part, index, -1);
+                if (code < 48 || code > 57)
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool Pinned(Dictionary<string,string> dependencies, string owner) {
+        if (dependencies.Count > 32)
+            return false;
+        // Platform-specific packages often share one exact version.
+        string previous = "";
+
+        foreach (KeyValuePair<string,string> entry in dependencies) {
+            if (!NpmPublisher.ValidName(entry.Key) || entry.Key == owner || entry.Value == "")
+                return false;
+            if (entry.Value != previous && !Exact(entry.Value))
+                return false;
+
+            previous = entry.Value;
+        }
+
+        return true;
+    }
+
+    private static bool Selected(List<string> files, string entry, string extension) {
+        foreach (string path in files) {
+            int size = string.Utf8Length(path);
+            int suffix = string.Utf8Length(extension);
+
+            if ("./" + path == entry && size > suffix &&
+                string.Utf8Slice(path, size - suffix, suffix) == extension)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Read bounded metadata from a regular package.json without crossing source links.</summary>
+    public static Result<ByteBuffer,string> Package(string source, CancellationToken token) {
+        var system = new SystemProjectFiles();
+        string path = try system.ResolveDirectory(source + "/package.json", token);
+        string regular = try Host.Execute("test", ["-f", path], token);
+
+        return File.ReadBytes(path, 262144, token);
+    }
+
+    private static bool SameRepository(string url, string expected) {
+        return url == expected || url == expected + ".git" ||
+            url == "git+" + expected || url == "git+" + expected + ".git";
+    }
+
+    /// <summary>Compare the two npm repository forms without treating missing metadata as a build error.</summary>
+    public static Result<bool,string> CheckRepository(ByteBuffer bytes,
+        string expected,
+        CancellationToken token) {
+        var limits = new JsonReadLimits { inputBytes = 262144 };
+        var standard = NpmRepositoryObjectJsonCodec.DecodeOwned(bytes, limits, false, token);
+
+        if (standard.IsCancelled)
+            return Result<bool,string>.Cancelled("npm.cancelled");
+
+        if (standard.IsSuccess) {
+            if (!standard.Value.repository.HasValue)
+                return Result<bool,string>.Success(false);
+
+            var repository = standard.Value.repository.Value;
+            if (repository.kind.HasValue && repository.kind.Value != "git")
+                return Result<bool,string>.Success(false);
+
+            return Result<bool,string>.Success(SameRepository(repository.url, expected));
+        }
+
+        var shorthand = NpmRepositoryTextJsonCodec.DecodeOwned(bytes, limits, false, token);
+        if (shorthand.IsCancelled)
+            return Result<bool,string>.Cancelled("npm.cancelled");
+        if (!shorthand.IsSuccess || !shorthand.Value.repository.HasValue)
+            return Result<bool,string>.Success(false);
+
+        return Result<bool,string>.Success(SameRepository(shorthand.Value.repository.Value, expected));
+    }
+
+    /// <summary>Bind selected files to the exact declared package, including private visibility.</summary>
+    public static Result<NpmPackage,string> Read(ReleaseRequest request, CancellationToken token) {
+        string selection = try NpmPublisher.Validate(request, token);
+        var bytes = try Package(request.source, token);
+        var limits = new JsonReadLimits { inputBytes = 262144 };
+        var metadata = try NpmMetadataJsonCodec.DecodeOwned(bytes, limits, false, token);
+
+        if (metadata.name != request.name || metadata.version != request.version || metadata.moduleType != "module")
+            return Result<NpmPackage,string>.Failure("npm.identity_mismatch");
+        if (metadata.publishConfig.HasValue || metadata.peerDependencies.HasValue ||
+            metadata.optionalDependencies.HasValue || metadata.workspaces.HasValue ||
+            metadata.bundledDependencies.HasValue || metadata.bundleDependencies.HasValue)
+            return Result<NpmPackage,string>.Failure("npm.unsupported_settings");
+
+        var exports = metadata.exports;
+        if (!exports.ContainsKey("import") || !Selected(request.files, exports.At("import"), ".js"))
+            return Result<NpmPackage,string>.Failure("npm.missing_export");
+
+        if (exports.ContainsKey("types")) {
+            if (exports.Count != 2 || !Selected(request.files, exports.At("types"), ".d.ts"))
+                return Result<NpmPackage,string>.Failure("npm.invalid_types");
+        } else if (exports.Count != 1) {
+            return Result<NpmPackage,string>.Failure("npm.extra_exports");
+        }
+
+        if (metadata.dependencies.HasValue && !Pinned(metadata.dependencies.Value, request.name))
+            return Result<NpmPackage,string>.Failure("npm.invalid_dependencies");
+
+        NpmRepository? repository = null;
+        bool matches = try CheckRepository(bytes, request.repository, token);
+
+        if (matches) {
+            string url = request.repository;
+            int length = string.Utf8Length(url);
+
+            if (string.Utf8Slice(url, length - 4, 4) != ".git")
+                url = url + ".git";
+            repository = NpmRepository("git", "git+" + url);
+        }
+
+        var candidate = NpmPackage(metadata.name, metadata.version, metadata.moduleType,
+            metadata.privatePackage, metadata.exports, metadata.engines, metadata.dependencies,
+            request.files, repository);
+
+        return Result<NpmPackage,string>.Success(candidate);
+    }
+
+    /// <summary>Admit an installed dependency only when its required dependency graph terminates.</summary>
+    public static Result<NpmDependency,string> Dependency(string directory,
+        string name,
+        string version,
+        CancellationToken token) {
+        var bytes = try Package(directory, token);
+        var limits = new JsonReadLimits { inputBytes = 262144 };
+        var data = try NpmDependencyJsonCodec.DecodeOwned(bytes, limits, false, token);
+
+        if (data.name != name || data.version != version ||
+            (data.dependencies.HasValue && data.dependencies.Value.Count > 0) ||
+            (data.peerDependencies.HasValue && data.peerDependencies.Value.Count > 0) ||
+            (data.optionalDependencies.HasValue && !Pinned(data.optionalDependencies.Value, name)))
+            return Result<NpmDependency,string>.Failure("npm.unsupported_dependency");
+
+        return Result<NpmDependency,string>.Success(data);
+    }
+}

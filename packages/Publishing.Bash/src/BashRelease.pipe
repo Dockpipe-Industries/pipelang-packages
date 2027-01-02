@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Bash;
+
+import PipeLang.Json;
+
+/// <summary>Local archive identity and the sole file a consumer should extract.</summary>
+public json(snake_case) Record BashRelease {
+    public string Name;
+    public string Version;
+    public string Archive;
+    public string Script;
+}

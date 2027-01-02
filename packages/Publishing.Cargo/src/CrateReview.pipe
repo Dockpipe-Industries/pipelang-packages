@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Cargo;
+
+import PipeLang.Json;
+
+/// <summary>Record the reviewed version and whether the crate forbids publishing.</summary>
+public json(snake_case) Record CrateReview {
+    public string Name;
+    public string SourceName;
+    public string LibraryName;
+    public string Version;
+    public string SourceVersion;
+    public string Previous;
+    public bool PublishBlocked;
+}

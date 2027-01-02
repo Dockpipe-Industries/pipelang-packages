@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+module MavenTests;
+
+import Publishing.Core;
+import Publishing.Maven;
+
+public Class Entry {
+    /// <summary>Check local Maven metadata, version transitions and rejection paths.</summary>
+    /// <param name="args">No arguments are required.</param>
+    /// <param name="token">Supply a cancelled token to exercise cancellation propagation.</param>
+    public static Result<void,string> Main(Array<string> args, CancellationToken token) {
+        var selection = List<string>.Empty();
+        var request = ReleaseRequest(1, Ecosystem.Maven, ReleaseAction.Create, "testpipe", "1.10.0", "",
+            "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
+            "/projects/java", "", "", "", "com.dockpipe", selection);
+
+        if (token.IsCancellationRequested) {
+            if (!MavenPublisher.Prepare(request, token).IsCancelled)
+                return Result<void,string>.Failure("cancellation lost");
+
+            return Result<void,string>.Success();
+        }
+
+        var created = try MavenPublisher.Prepare(request, token);
+        if (created.files.Count != 1 || created.steps.Count == 0 || created.authentication == "")
+            return Result<void,string>.Failure("incomplete release plan");
+
+        var candidate = created.files.At(0);
+        if (candidate.path != "pom.xml")
+            return Result<void,string>.Failure("unexpected metadata file");
+        if (string.Utf8IndexOf(candidate.content, "<groupId>com.dockpipe</groupId>", 0) < 0 ||
+            string.Utf8IndexOf(candidate.content, "<artifactId>testpipe</artifactId>", 0) < 0 ||
+            string.Utf8IndexOf(candidate.content, "Ω &amp; &lt;results&gt;", 0) < 0 ||
+            string.Utf8IndexOf(candidate.content, "scm:git:https://github.com/Example/Reports.git", 0) < 0)
+            return Result<void,string>.Failure("incorrect Maven coordinates or XML escaping");
+
+        request.action = ReleaseAction.Update;
+        request.previous = "1.9.0";
+
+        var updated = try MavenPublisher.Prepare(request, token);
+        if (string.Utf8IndexOf(updated.steps.At(0), request.previous, 0) < 0)
+            return Result<void,string>.Failure("missing previous version");
+
+        request.previous = request.version;
+        if (!MavenPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("version reuse accepted");
+
+        request.previous = "1.9.0";
+        request.name = "bad/name";
+
+        if (!MavenPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("invalid package name accepted");
+
+        request.name = "testpipe";
+        request.repository = "https://example.org/reports";
+
+        if (!MavenPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("unknown developer origin accepted");
+
+        request.repository = "https://github.com/Example/Reports";
+        request.scope = "com..broken";
+
+        if (!MavenPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("invalid namespace accepted");
+
+        request.scope = "com.dockpipe";
+        request.name = "3d-library";
+        request.repository = "https://github.com/Example/Reports.git";
+
+        var numbered = try MavenPublisher.Prepare(request, token);
+        if (string.Utf8IndexOf(numbered.files.At(0).content, ".git.git", 0) >= 0)
+            return Result<void,string>.Failure("duplicate Git suffix");
+
+        request.description = "$" + "{project.version}";
+        if (!MavenPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("Maven interpolation accepted");
+
+        return Result<void,string>.Success();
+    }
+}

@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Pub;
+
+import PipeLang.Json;
+
+/// <summary>Proposed Dart SDK constraint for a pub package.</summary>
+public json(snake_case) Record PubEnvironment {
+    public string sdk;
+}

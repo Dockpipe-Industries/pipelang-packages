@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Composer;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Prepare PHP FFI libraries for a Git-backed Composer repository.</summary>
+public Class ComposerPublisher {
+    private static bool Component(string value, bool packagePart) {
+        int length = string.Utf8Length(value);
+        bool separator = true;
+
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+                separator = false;
+            } else {
+                if (separator || (code != 45 && code != 46 && code != 95))
+                    return false;
+
+                separator = true;
+                if (packagePart && code == 45 && string.ByteAtOr(value, index + 1, -1) == 45)
+                    index = index + 1;
+            }
+        }
+
+        return !separator;
+    }
+
+    private static bool NamespacePart(string value) {
+        int length = string.Utf8Length(value);
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+            if (!letter && code != 95 && (index == 0 || code < 48 || code > 57))
+                return false;
+        }
+
+        return length > 0;
+    }
+
+    private static bool ValidNamespace(string value) {
+        if (string.Utf8Length(value) > 512)
+            return false;
+
+        foreach (string part in Format.Fields(value, "\\")) {
+            if (!NamespacePart(part))
+                return false;
+        }
+
+        return value != "";
+    }
+
+    /// <summary>Map a configurable namespace to root-relative PHP sources.</summary>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        var directory = try SdkSelection.Directory(request, token);
+        var identity = Format.Fields(request.name, "/");
+
+        if (request.ecosystem != Ecosystem.Composer || identity.Count != 2 || !Component(identity.At(0), false) ||
+            !Component(identity.At(1), true) || !ValidNamespace(request.scope) || string.Utf8Length(request.name) > 96)
+            return Result<ReleasePlan,string>.Failure("composer.invalid_identity");
+
+        foreach (string file in request.files) {
+            if (!Format.Safe(file) || string.Utf8Length(file) < 5 ||
+                string.Utf8IndexOf(file, ".php", 0) != string.Utf8Length(file) - 4)
+                return Result<ReleasePlan,string>.Failure("composer.invalid_file");
+        }
+
+        var requirements = Dictionary<string,string>.Empty();
+        requirements.Add("php", ">=8.1");
+        requirements.Add("ext-ffi", "*");
+
+        var prefixes = Dictionary<string,string>.Empty();
+        prefixes.Add(request.scope + "\\", "src/");
+
+        var metadata = ComposerMetadata(request.name, request.description, request.license, requirements,
+            ComposerAutoload(prefixes));
+
+        var manifest = try ComposerMetadataJsonCodec.EncodeOwned(metadata, 8192, false, token);
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("composer.json", manifest.DecodeUtf8()));
+
+        var steps = List<string>.Empty();
+        if (request.action == ReleaseAction.Create)
+            steps.Add("Confirm vendor ownership and submit the reviewed root Git repository to Packagist manually.");
+        else
+            steps.Add("Confirm the Packagist update hook and retain the immutable " + request.previous + " tag.");
+        steps.Add("Supply the matching native library separately. Verify FFI and review the " + request.version + " tag.");
+
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://packagist.org",
+            "Packagist package owner and Git maintainer", files, steps));
+    }
+
+    /// <summary>Validate the actual Git root and install the exact tag with plugins and scripts disabled.</summary>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string root,
+        string searchPath,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        try GitCandidate.Setup(root, token);
+
+        string tree = root + "/tree";
+        string home = root + "/home";
+        var created = try Host.Execute("mkdir", ["--", tree + "/src"], token);
+
+        foreach (string file in request.files)
+            try GitCandidate.Copy(request.source + "/" + file, tree + "/src/" + file, token);
+        try File.WriteBytesAtomic(tree + "/composer.json", ByteBuffer.FromUtf8(plan.files.At(0).content), 8192, token);
+
+        var validated = try GitCandidate.Local(tree, searchPath, home, ["composer", "validate", "--strict",
+            "--no-check-lock", "--no-plugins", "--no-scripts"], token);
+
+        var parts = Format.Fields(request.name, "/");
+        string filename = parts.At(0) + "--" + parts.At(1) + "-" + request.version + ".bundle";
+        try GitCandidate.Bundle(request, root, filename, searchPath, token);
+
+        string client = root + "/client";
+        var requirements = Dictionary<string,string>.Empty();
+        requirements.Add(request.name, request.version);
+
+        var repository = Dictionary<string,string>.Empty();
+        repository.Add("type", "git");
+        repository.Add("url", "file://" + root + "/candidate.git");
+
+        var consumer = ConsumerMetadata(requirements, LocalRepositories(repository, false));
+        var encoded = try ConsumerMetadataJsonCodec.EncodeOwned(consumer, 8192, false, token);
+        try File.WriteBytesAtomic(client + "/composer.json", encoded, 8192, token);
+
+        var installed = try GitCandidate.Local(client, searchPath, home, ["composer", "install",
+            "--prefer-source", "--no-plugins", "--no-scripts", "--no-progress", "--no-interaction"], token);
+
+        var checked = try GitCandidate.Local(tree, searchPath, home, ["composer", "dump-autoload",
+            "--optimize", "--strict-psr", "--no-plugins", "--no-scripts"], token);
+
+        string vendor = client + "/vendor/" + request.name;
+        foreach (string file in request.files) {
+            var equal = try Host.Execute("cmp", [tree + "/src/" + file, vendor + "/src/" + file], token);
+        }
+
+        return Result<string,string>.Success(filename);
+    }
+}

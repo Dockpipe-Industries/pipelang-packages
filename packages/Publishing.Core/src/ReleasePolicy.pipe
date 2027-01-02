@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+import PipeLang.Packages;
+
+/// <summary>Common checks before any ecosystem-specific work.</summary>
+public Class ReleasePolicy {
+    /// <summary>Normalize an HTTPS repository to a Git clone URL without doubling its suffix.</summary>
+    /// <param name="repository">Validated source repository URL.</param>
+    /// <returns>The clone URL with a single terminal Git suffix.</returns>
+    public static string GitUrl(string repository) {
+        int size = string.Utf8Length(repository);
+        if (size >= 4 && string.Utf8Slice(repository, size - 4, 4) == ".git")
+            return repository;
+
+        return repository + ".git";
+    }
+
+    /// <summary>Require a full lowercase digest with the selected byte count.</summary>
+    public static bool ValidDigest(string value, int length) {
+        return Format.LowerHex(value, length);
+    }
+
+    /// <summary>Check a single portable package component.</summary>
+    public static bool ValidPackageName(string value) {
+        return Format.Safe(value);
+    }
+
+    /// <summary>Admit HTTPS source locations without credentials, queries or traversal.</summary>
+    public static bool ValidArchiveUrl(string value) {
+        if (!string.StartsWith(value, "https://") || string.Utf8Length(value) > 1024)
+            return false;
+
+        var parts = Format.Fields(value, "/");
+        if (parts.Count < 4 || string.Utf8IndexOf(parts.At(2), ".", 0) < 1)
+            return false;
+
+        for (int index = 2; index < parts.Count; index = index + 1) {
+            if (!Format.Safe(parts.At(index)))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static int Version(string value) {
+        var parts = Format.Fields(value, ".");
+        if (parts.Count != 3)
+            return -1;
+
+        int result = 0;
+        foreach (string part in parts) {
+            int length = string.Utf8Length(part);
+            if (length == 0 || length > 6 || (length > 1 && string.StartsWith(part, "0")))
+                return -1;
+
+            int component = 0;
+            for (int index = 0; index < length; index = index + 1) {
+                int digit = string.ByteAtOr(part, index, -1) - 48;
+                if (digit < 0 || digit > 9)
+                    return -1;
+
+                component = component * 10 + digit;
+            }
+
+            result = result * 1000000 + component;
+        }
+
+        return result;
+    }
+
+    /// <summary>Validate an initial release or a strictly newer stable update.</summary>
+    public static Result<void,string> Validate(ReleaseRequest request, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,string>.Cancelled("publishing.cancelled");
+        if (request.schema != 1 || request.name == "" || string.Utf8Length(request.name) > 256 ||
+            !ValidArchiveUrl(request.repository) || !Format.Safe(request.license) ||
+            !string.StartsWith(request.source, "/") || request.description == "" ||
+            string.Utf8Length(request.description) > 1024 || request.files.Count > 128)
+            return Result<void,string>.Failure("publishing.invalid_request");
+
+        int version = Version(request.version);
+        if (version < 0)
+            return Result<void,string>.Failure("publishing.invalid_version");
+        if (request.action == ReleaseAction.Create && request.previous == "")
+            return Result<void,string>.Success();
+
+        if (request.action == ReleaseAction.Update) {
+            int previous = Version(request.previous);
+            if (previous >= 0 && previous < version)
+                return Result<void,string>.Success();
+        }
+
+        return Result<void,string>.Failure("publishing.invalid_transition");
+    }
+}

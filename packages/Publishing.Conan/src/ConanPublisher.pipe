@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Conan;
+
+import Publishing.Core;
+
+/// <summary>Generate ConanCenter source and version data for a maintainer-reviewed recipe.</summary>
+public Class ConanPublisher {
+    /// <summary>Stage a first version or isolated update fragments without modifying a recipe.</summary>
+    /// <param name="request">Selected shared CMake source, archive location and SHA-256.</param>
+    /// <param name="token">Cancellation requested before or during input checks.</param>
+    /// <returns>Two YAML documents and a human review sequence, failure or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != Ecosystem.Conan || !ReleasePolicy.ValidDigest(request.archive_sha256, 64))
+            return Result<ReleasePlan,string>.Failure("conan.invalid_archive_digest");
+
+        string packageName = try NativeRelease.Validate(request, token);
+
+        string root = "recipes/" + request.name + "/";
+        string suffix = "";
+        var steps = List<string>.Empty();
+
+        if (request.action == ReleaseAction.Update) {
+            suffix = ".addition";
+            steps.Add("Check the existing recipe at " + request.previous + ". Merge the two version entries " +
+                "into the matching YAML mappings, retaining older versions, patches and folder assignments.");
+        } else {
+            steps.Add("Check ConanCenter eligibility, license and contribution terms. Start from the current " +
+                "shared library template in " + root + "all and review the two generated YAML documents.");
+        }
+
+        string config = "versions:\n  \"" + request.version + "\":\n    folder: \"all\"\n";
+        string data = "sources:\n  \"" + request.version + "\":\n    url: \"" + request.archive_url +
+            "\"\n    sha256: \"" + request.archive_sha256 + "\"\n";
+
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile(root + "config.yml" + suffix, config));
+        files.Add(ReleaseFile(root + "all/conandata.yml" + suffix, data));
+
+        steps.Add("Independently verify the archive SHA-256 and contents against " + request.repository +
+            ". Include LICENSE and review all third-party notices.");
+        steps.Add("Review all/conanfile.py for " + request.name + " under " + request.license +
+            ". Use the pinned source mapping, build the shared library with CMake, install it and set " +
+            "cmake_file_name to " + packageName + " and cmake_target_name to " + request.scope + ".");
+        steps.Add("In all/test_package, compile and run a real API consumer. Run conan create . --version=" +
+            request.version + " from the all directory with each supported profile.");
+        steps.Add("Only after approval, propose the recipe in a draft ConanCenter Index pull request. " +
+            "Verify the accepted version in a clean consumer after registry availability.");
+
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://github.com/conan-io/conan-center-index",
+            "ConanCenter Index contributor and maintainer review", files, steps));
+    }
+}

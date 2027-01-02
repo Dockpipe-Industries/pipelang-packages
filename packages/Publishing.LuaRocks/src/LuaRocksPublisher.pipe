@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.LuaRocks;
+
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Prepare a declarative rockspec and verify an offline pure-Lua installation.</summary>
+public Class LuaRocksPublisher {
+    private static bool ModuleName(string name) {
+        int length = string.Utf8Length(name);
+        if (length == 0 || length > 64)
+            return false;
+
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(name, index, -1);
+            bool letter = code >= 97 && code <= 122;
+            bool digit = code >= 48 && code <= 57;
+
+            if (!letter && (index == 0 || (!digit && code != 95)))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool Summary(string text) {
+        int length = string.Utf8Length(text);
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(text, index, -1);
+            if (code < 32 || code == 34 || code == 92 || code == 127)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static string RelativeFile(ReleaseRequest request) {
+        if (request.scope == "")
+            return request.files.At(0);
+
+        return request.scope + "/" + request.files.At(0);
+    }
+
+    /// <summary>Generate versioned rockspec data for one explicitly selected Lua source.</summary>
+    /// <param name="request">Lua module, source directory and optional repository-relative scope.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A candidate rockspec and manual steps, validation failure or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != Ecosystem.LuaRocks || !ModuleName(request.name) || !Summary(request.description) ||
+            request.archive_url != "" || request.archive_sha256 != "" || request.archive_sha512 != "")
+            return Result<ReleasePlan,string>.Failure("luarocks.invalid_metadata");
+
+        string directory = try SdkSelection.Directory(request, token);
+        if (request.files.Count != 1 || request.files.At(0) != request.name + ".lua")
+            return Result<ReleasePlan,string>.Failure("luarocks.select_one_module");
+
+        if (request.scope != "") {
+            if (string.Utf8Length(request.scope) > 256)
+                return Result<ReleasePlan,string>.Failure("luarocks.scope_too_long");
+
+            foreach (string part in Format.Fields(request.scope, "/")) {
+                if (!Format.Safe(part))
+                    return Result<ReleasePlan,string>.Failure("luarocks.invalid_scope");
+            }
+        }
+
+        string tag = "v" + request.version;
+        string revision = request.version + "-1";
+        string filename = request.name + "-" + revision + ".rockspec";
+
+        if (request.scope == filename || string.StartsWith(request.scope, filename + "/"))
+            return Result<ReleasePlan,string>.Failure("luarocks.scope_collision");
+
+        string spec = "rockspec_format = \"3.0\"\n" +
+            "package = \"" + request.name + "\"\n" +
+            "version = \"" + revision + "\"\n" +
+            "source = { url = \"git+" + ReleasePolicy.GitUrl(request.repository) + "\", tag = \"" + tag + "\" }\n" +
+            "description = {\n" +
+            "   summary = \"" + request.description + "\",\n" +
+            "   homepage = \"" + request.repository + "\",\n" +
+            "   license = \"" + request.license + "\"\n" +
+            "}\n" +
+            "dependencies = { \"lua >= 5.4, < 5.5\" }\n" +
+            "build = {\n" +
+            "   type = \"builtin\",\n" +
+            "   modules = { [\"" + request.name + "\"] = \"" + RelativeFile(request) + "\" }\n" +
+            "}\n";
+
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile(filename, spec));
+
+        var steps = List<string>.Empty();
+        if (request.action == ReleaseAction.Update) {
+            steps.Add("Confirm LuaRocks ownership and compare with " + request.previous +
+                ". Keep existing rock revisions immutable.");
+        } else {
+            steps.Add("Verify module name availability and maintainer ownership on LuaRocks.");
+        }
+
+        steps.Add("Check that " + tag + " in " + request.repository + " will contain " + RelativeFile(request) +
+            ". Review licensing and runtime prerequisites.");
+        steps.Add("Lint the rockspec, inspect the local rock and run the installed module in a clean Lua 5.4 project.");
+        steps.Add("After explicit approval and source availability, the owner may submit " + filename +
+            " through LuaRocks and verify a clean install of " + revision + ".");
+
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://luarocks.org",
+            "LuaRocks module owner for a separate approved submission", files, steps));
+    }
+
+    /// <summary>Lint and make a local all.rock, install it offline and compare the installed module.</summary>
+    /// <param name="request">One Lua 5.4 module in a trusted directory.</param>
+    /// <param name="root">Fresh private directory. Discard it on cancellation or error.</param>
+    /// <param name="searchPath">Colon-separated absolute directories containing trusted local tools.</param>
+    /// <param name="token">Cancels setup, reads and supervised subprocesses.</param>
+    /// <returns>The archive filename on success, a typed failure or cancellation.</returns>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string root,
+        string searchPath,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        try SdkTools.Setup(root, request.source, searchPath, token);
+
+        string tree = root + "/stage";
+        string home = root + "/home";
+        string client = root + "/client";
+        var createdClient = try GitCandidate.Local(root, searchPath, home, ["mkdir", "--", client], token);
+        string server = "--only-server=file://" + home;
+        string modulePath = tree + "/" + RelativeFile(request);
+
+        if (request.scope != "") {
+            var created = try GitCandidate.Local(tree, searchPath, home,
+                ["mkdir", "-p", "--", request.scope], token);
+        }
+
+        try GitCandidate.Copy(request.source + "/" + request.files.At(0), modulePath, token);
+        var spec = plan.files.At(0);
+        try File.WriteBytesAtomic(tree + "/" + spec.path, ByteBuffer.FromUtf8(spec.content), 8192, token);
+
+        var lint = try GitCandidate.Local(tree, searchPath, home,
+            ["luarocks", "--lua-version=5.4", server, "lint", spec.path], token);
+
+        var packed = try GitCandidate.Local(tree, searchPath, home,
+            ["luarocks", "--lua-version=5.4", server, "--tree=" + home + "/build", "make",
+             "--deps-mode=none", "--pack-binary-rock", spec.path], token);
+
+        string archive = request.name + "-" + request.version + "-1.all.rock";
+        var moved = try GitCandidate.Local(tree, searchPath, home,
+            ["mv", "--", archive, root + "/" + archive], token);
+
+        var installed = try GitCandidate.Local(client, searchPath, home,
+            ["luarocks", "--lua-version=5.4", server, "--tree=" + client, "install",
+             "--deps-mode=none", root + "/" + archive], token);
+
+        string moduleFile = client + "/share/lua/5.4/" + request.files.At(0);
+        var syntax = try GitCandidate.Local(client, searchPath, home, ["luac5.4", "-p", moduleFile], token);
+        var compared = try GitCandidate.Local(client, searchPath, home, ["cmp", "--", modulePath, moduleFile], token);
+
+        return Result<string,string>.Success(archive);
+    }
+}

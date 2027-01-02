@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+module CRANTests;
+
+import Publishing.Core;
+import Publishing.CRAN;
+
+public Class Entry {
+    /// <summary>Check metadata and rejection paths, optionally building a selected TestPipe R candidate.</summary>
+    /// <param name="args">Optional absolute R source, scratch directory and executable search path.</param>
+    /// <param name="token">Cancels the plan or the optional local package check.</param>
+    /// <returns>Success, cancellation or the first failing expectation.</returns>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var files = List<string>.Empty();
+        files.Add("testpipe.R");
+
+        var request = ReleaseRequest(1, Ecosystem.CRAN, ReleaseAction.Create, "testpipe", "0.1.0", "",
+            "https://github.com/Dockpipe-Industries/testpipe", "Collect test results and evidence with the TestPipe SDK.",
+            "Apache-2.0", "/fixture", "", "", "", "testpipe_report", files);
+
+        var plan = try CRANPublisher.Prepare(request, token);
+        if (plan.files.Count != 3 || plan.files.At(1).content != "export(testpipe_report)\n" ||
+            plan.files.At(2).path != "man/testpipe_report.Rd")
+            return Result<void,string>.Failure("wrong R package metadata");
+
+        request.action = ReleaseAction.Update;
+        request.previous = request.version;
+
+        if (!CRANPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted an immutable version");
+
+        request.previous = "0.0.9";
+        var update = try CRANPublisher.Prepare(request, token);
+        string description = request.description;
+        request.description = "Candidate\nImports: unreviewed";
+
+        if (!CRANPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted a second DCF field");
+
+        request.description = description;
+        request.scope = "function";
+
+        if (!CRANPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("reserved R export accepted");
+
+        request.scope = "report)\nexport(other";
+        if (!CRANPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("accepted a second export");
+
+        request.scope = "testpipe_report";
+        if (args.Count == 0)
+            return Result<void,string>.Success();
+        if (args.Count != 3)
+            return Result<void,string>.Failure("expected source directory, fresh build directory and PATH");
+
+        request.source = args.At(0);
+        string archive = try CRANPublisher.Build(request, args.At(1), args.At(2), token);
+
+        if (archive != "testpipe_0.1.0.tar.gz")
+            return Result<void,string>.Failure("unexpected R package filename");
+
+        return Result<void,string>.Success();
+    }
+}

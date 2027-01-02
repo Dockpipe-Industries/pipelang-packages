@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Driver;
+import PipeLang.Json;
+
+/// <summary>Local evidence, deliberately excluding credentials and absolute source paths.</summary>
+public json(snake_case) Record DryRunReport {
+    public int schema;
+    public string mode;
+    public bool published;
+    public string version;
+    public List<Candidate> artifacts;
+}
+
+public json(snake_case) Record Candidate {
+    public string kind;
+    public string name;
+    public string destination;
+    public string filename;
+    public int bytes;
+    public string sha256;
+    public List<string> installs;
+    public bool isPrivate json("private");
+    public string? readiness;
+}

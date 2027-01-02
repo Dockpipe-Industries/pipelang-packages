@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Bash;
+
+import PipeLang.Json;
+import Publishing.Core;
+
+/// <summary>Prepare one sourceable Bash library for a separately approved project release.</summary>
+public Class BashPublisher {
+    private static string Archive(ReleaseRequest request) {
+        return request.name + "-bash-" + request.version + ".tar.gz";
+    }
+
+    /// <summary>Describe the selected script and the checks for its first or subsequent release.</summary>
+    /// <param name="request">Project release containing exactly one named .sh library.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A local plan, validation failure or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != Ecosystem.Bash || request.scope != "" || !ReleasePolicy.ValidPackageName(request.name) ||
+            request.archive_url != "" || request.archive_sha256 != "" || request.archive_sha512 != "")
+            return Result<ReleasePlan,string>.Failure("bash.invalid_metadata");
+
+        string directory = try SdkSelection.Directory(request, token);
+        if (request.files.Count != 1 || request.files.At(0) != request.name + ".sh")
+            return Result<ReleasePlan,string>.Failure("bash.select_one_library");
+
+        string archive = Archive(request);
+        var release = BashRelease(request.name, request.version, archive, request.files.At(0));
+        var encoded = try BashReleaseJsonCodec.EncodeOwned(release, 4096, false, token);
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("bash-release.json", encoded.DecodeUtf8()));
+
+        var steps = List<string>.Empty();
+        if (request.action == ReleaseAction.Update) {
+            steps.Add("Compare public shell functions and runtime prerequisites against " +
+                request.previous + ". Preserve the old release and its files.");
+        } else {
+            steps.Add("Confirm repository ownership, distribution rights and module naming.");
+        }
+
+        steps.Add("Review " + request.files.At(0) + " and document its required tools and runtime dependencies.");
+        steps.Add("Build " + archive + ", verify the SHA-256 and test the extracted library in a clean Bash consumer.");
+        steps.Add("Only after approval, have the repository owner attach the reviewed archive and checksum " +
+            "to the matching project release. Verify the downloaded bytes and repeat the consumer test.");
+
+        return Result<ReleasePlan,string>.Success(ReleasePlan(request.repository,
+            "Project release owner for any later distribution", files, steps));
+    }
+
+    /// <summary>Archive the selected library, extract it, compare bytes and check syntax without sourcing it.</summary>
+    /// <param name="request">The reviewed single-file source selection.</param>
+    /// <param name="root">An empty private directory. Discard on error or cancellation.</param>
+    /// <param name="searchPath">Absolute tool roots separated by colons.</param>
+    /// <param name="token">Cancellation requested during input staging or supervised local checks.</param>
+    /// <returns>The archive basename, an input or tooling failure, or cancellation.</returns>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string root,
+        string searchPath,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        try SdkTools.Setup(root, request.source, searchPath, token);
+
+        string stage = root + "/stage";
+        string home = root + "/home";
+        string client = root + "/client";
+        try SdkTools.Stage(request.source, stage, request.files, token);
+
+        string filename = Archive(request);
+        string archive = root + "/" + filename;
+        string script = request.files.At(0);
+        var created = try GitCandidate.Local(root, searchPath, home, ["mkdir", "--", client], token);
+        var packed = try GitCandidate.Local(stage, searchPath, home,
+            ["tar", "--owner=0", "--group=0", "--mtime=@0", "--mode=0644", "-czf", archive, "--", script], token);
+
+        string inventory = try GitCandidate.Local(client, searchPath, home, ["tar", "-tzf", archive], token);
+        if (inventory != script + "\n")
+            return Result<string,string>.Failure("bash.unexpected_archive_contents");
+
+        var extracted = try GitCandidate.Local(client, searchPath, home,
+            ["tar", "--no-same-owner", "--no-same-permissions", "-xzf", archive, "--", script], token);
+
+        var compared = try GitCandidate.Local(client, searchPath, home,
+            ["cmp", "--", stage + "/" + script, script], token);
+
+        var syntax = try GitCandidate.Local(client, searchPath, home,
+            ["bash", "--noprofile", "--norc", "-n", "--", script], token);
+
+        return Result<string,string>.Success(filename);
+    }
+}

@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Install one candidate with each selected offline client.</summary>
+public Class NpmBuild {
+    private static bool ValidClients(List<string> consumers) {
+        if (consumers.Count == 0 || consumers.Count > 3)
+            return false;
+
+        bool npm = false;
+        bool yarn = false;
+        bool pnpm = false;
+
+        foreach (string client in consumers) {
+            if (client == "npm" && !npm)
+                npm = true;
+            else if (client == "yarn" && !yarn)
+                yarn = true;
+            else if (client == "pnpm" && !pnpm)
+                pnpm = true;
+            else
+                return false;
+        }
+
+        return npm;
+    }
+
+    private static Result<void,string> Install(ReleaseRequest request,
+        string root,
+        string searchPath,
+        string file,
+        string client,
+        Dictionary<string,string> archives,
+        CancellationToken token) {
+        string directory = root + "/" + client;
+        string created = try Host.Execute("mkdir", ["--", directory], token);
+        var dependencies = Dictionary<string,string>.Empty();
+        dependencies.Add(request.name, "file:../candidate/" + file);
+
+        foreach (KeyValuePair<string,string> entry in archives)
+            dependencies.Add(entry.Key, entry.Value);
+
+        var settings = NpmClient(true, dependencies, null, null);
+        Array<string> arguments = ["npm", "install", "--offline", "--ignore-scripts", "--no-audit",
+            "--no-fund", "--no-package-lock", "--omit=optional"];
+
+        if (client == "yarn") {
+            settings.resolutions = archives;
+            arguments = ["yarn", "install", "--offline", "--ignore-scripts", "--non-interactive",
+                "--no-lockfile", "--ignore-optional"];
+        } else if (client == "pnpm") {
+            settings.pnpm = PnpmOptions(archives);
+            arguments = ["pnpm", "install", "--offline", "--ignore-scripts", "--no-optional",
+                "--store-dir", root + "/pnpm-store"];
+        }
+
+        var encoded = try NpmClientJsonCodec.EncodeOwned(settings, 65536, false, token);
+        try File.WriteBytesAtomic(directory + "/package.json", encoded, 65536, token);
+
+        string installed = try SdkTools.Run(directory, searchPath, root + "/home", arguments, token);
+        return NpmArchives.Compare(root, directory + "/node_modules/" + request.name, request.files, token);
+    }
+
+    /// <summary>Promote one archive to the workspace root only after all selected checks pass.</summary>
+    public static Result<string,string> Verify(ReleaseRequest request,
+        string directory,
+        string searchPath,
+        List<string> consumers,
+        CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<string,string>.Cancelled("npm.cancelled");
+        if (!ValidClients(consumers))
+            return Result<string,string>.Failure("npm.invalid_clients");
+
+        var metadata = try NpmInputs.Read(request, token);
+        try SdkTools.Setup(directory, request.source, searchPath, token);
+
+        string stage = directory + "/stage";
+        var encoded = try NpmPackageJsonCodec.EncodeOwned(metadata, 262144, false, token);
+        try File.WriteBytesAtomic(stage + "/package.json", encoded, 262144, token);
+        try SdkTools.Stage(request.source, stage, request.files, token);
+
+        string file = try NpmArchives.Pack(directory, searchPath, directory + "/candidate", stage, token);
+        string archive = directory + "/candidate/" + file;
+        try NpmArchives.Check(directory, archive, request.files, token);
+
+        bool yarn = false;
+        foreach (string manager in consumers) {
+            if (manager == "yarn")
+                yarn = true;
+        }
+
+        var references = try NpmArchives.Dependencies(directory, searchPath, request.source,
+            metadata, yarn, token);
+
+        foreach (string client in consumers) {
+            if (client == "yarn")
+                try Install(request,
+                    directory,
+                    searchPath,
+                    file,
+                    client,
+                    references.classic,
+                    token);
+            else
+                try Install(request, directory, searchPath, file, client, references.direct, token);
+        }
+
+        string promoted = try Host.Execute("mv", ["-T", "--", archive, directory + "/" + file], token);
+        return Result<string,string>.Success(file);
+    }
+}

@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+
+/// <summary>Admitted package.json fields. Hooks are deliberately outside the output contract.</summary>
+public json(identity) Record NpmMetadata {
+    public string name;
+    public string version;
+    public string moduleType json("type");
+    public bool? privatePackage json("private");
+    public Dictionary<string,string> exports;
+    public Dictionary<string,string>? engines;
+    public Dictionary<string,string>? dependencies;
+    public List<string>? files;
+    public Dictionary<string,string>? publishConfig;
+    public Dictionary<string,string>? peerDependencies;
+    public Dictionary<string,string>? optionalDependencies;
+    public List<string>? workspaces;
+    public List<string>? bundledDependencies;
+    public List<string>? bundleDependencies;
+}

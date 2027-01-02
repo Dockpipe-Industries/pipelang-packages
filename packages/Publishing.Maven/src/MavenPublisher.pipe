@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Maven;
+
+import Publishing.Core;
+
+/// <summary>Prepare Maven Central project metadata without activating a deployment plugin.</summary>
+public Class MavenPublisher {
+    private static bool Coordinate(string value, bool group) {
+        int size = string.Utf8Length(value);
+        if (size == 0 || size > 200)
+            return false;
+
+        bool first = true;
+        bool dotted = false;
+
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            bool letter = code >= 97 && code <= 122;
+            bool digit = code >= 48 && code <= 57;
+
+            if (first && !letter && (group || !digit))
+                return false;
+            if (!letter && !digit && code != 46 && (group || code != 45))
+                return false;
+            if (code == 46)
+                dotted = true;
+            first = code == 46 || code == 45;
+        }
+
+        return !first && (!group || dotted);
+    }
+
+    /// <summary>Escape XML text using byte spans so multibyte UTF-8 characters stay intact.</summary>
+    private static string Text(string value) {
+        int size = string.Utf8Length(value);
+        int start = 0;
+        string output = "";
+
+        for (int index = 0; index < size; index = index + 1) {
+            int code = string.ByteAtOr(value, index, -1);
+            string escape = "";
+
+            if (code == 38)
+                escape = "&amp;";
+            else if (code == 60)
+                escape = "&lt;";
+            else if (code == 62)
+                escape = "&gt;";
+
+            if (escape != "") {
+                output = output + string.Utf8Slice(value, start, index - start) + escape;
+                start = index + 1;
+            }
+        }
+
+        return output + string.Utf8Slice(value, start, size - start);
+    }
+
+    private static string Pom(ReleaseRequest request) {
+        string repository = Text(request.repository);
+        string cloneUrl = Text(ReleasePolicy.GitUrl(request.repository));
+        int ownerStart = string.Utf8Length("https://github.com/");
+        int ownerEnd = string.Utf8IndexOf(request.repository, "/", ownerStart);
+        string owner = string.Utf8Slice(request.repository, ownerStart, ownerEnd - ownerStart);
+        string license = Text(request.license);
+        string document = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n" +
+            "  <modelVersion>4.0.0</modelVersion>\n" +
+            "  <groupId>" + request.scope + "</groupId>\n" +
+            "  <artifactId>" + request.name + "</artifactId>\n" +
+            "  <version>" + request.version + "</version>\n" +
+            "  <packaging>jar</packaging>\n" +
+            "  <name>" + request.name + "</name>\n" +
+            "  <description>" + Text(request.description) + "</description>\n" +
+            "  <url>" + repository + "</url>\n";
+        document = document +
+            "  <licenses>\n    <license>\n" +
+            "      <name>" + license + "</name>\n" +
+            "      <url>https://spdx.org/licenses/" + license + ".html</url>\n" +
+            "    </license>\n  </licenses>\n" +
+            "  <developers>\n    <developer>\n" +
+            "      <name>" + Text(owner) + "</name>\n" +
+            "      <url>https://github.com/" + Text(owner) + "</url>\n" +
+            "    </developer>\n  </developers>\n";
+
+        return document + "  <scm>\n" +
+            "    <connection>scm:git:" + cloneUrl + "</connection>\n" +
+            "    <developerConnection>scm:git:" + cloneUrl + "</developerConnection>\n" +
+            "    <url>" + repository + "</url>\n" +
+            "  </scm>\n</project>\n";
+    }
+
+    /// <summary>Draft a POM for a reviewed reverse-domain group and artifact identity.</summary>
+    /// <param name="request">Release metadata with the groupId in scope and the artifactId in name.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A local plan, a validation error, or cancellation.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != Ecosystem.Maven || !Coordinate(request.scope, true) || !Coordinate(request.name, false))
+            return Result<ReleasePlan,string>.Failure("maven.invalid_coordinates");
+        if (!string.StartsWith(request.repository, "https://github.com/"))
+            return Result<ReleasePlan,string>.Failure("maven.expected_github_repository");
+
+        int ownerEnd = string.Utf8IndexOf(request.repository, "/", string.Utf8Length("https://github.com/"));
+        if (ownerEnd < 0 ||
+            string.Utf8IndexOf(request.repository, "/", ownerEnd + 1) >= 0)
+            return Result<ReleasePlan,string>.Failure("maven.expected_github_repository");
+
+        for (int index = 0; index < string.Utf8Length(request.description); index = index + 1) {
+            int code = string.ByteAtOr(request.description, index, -1);
+            if (code == 239 && string.ByteAtOr(request.description, index + 1, -1) == 191 &&
+                string.ByteAtOr(request.description, index + 2, -1) >= 190)
+                return Result<ReleasePlan,string>.Failure("maven.invalid_xml");
+
+            if (code < 32 && code != 9 && code != 10 && code != 13)
+                return Result<ReleasePlan,string>.Failure("maven.invalid_xml");
+        }
+
+        if (string.Utf8IndexOf(request.description, "$", 0) >= 0)
+            return Result<ReleasePlan,string>.Failure("maven.interpolated_description");
+
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile("pom.xml", Pom(request)));
+
+        var steps = List<string>.Empty();
+        if (request.action == ReleaseAction.Create)
+            steps.Add("Verify the namespace " + request.scope + " in Central Portal before claiming the coordinates.");
+        else
+            steps.Add("Verify the same group and artifact at " + request.previous + " and compare public APIs.");
+        steps.Add("Review the repository owner as developer. Merge the POM into a clean build and run mvn -o verify with a prepared cache.");
+        steps.Add("Inspect the POM, binary, sources, Javadoc, checksums and signatures before requesting Central review.");
+
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://central.sonatype.com",
+            "Authorized Central Portal user for the verified namespace", files, steps));
+    }
+}

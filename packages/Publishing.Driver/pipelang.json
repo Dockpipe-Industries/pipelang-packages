@@ -1,0 +1,117 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "package": {
+    "name": "Publishing.Driver",
+    "version": "0.1.0",
+    "description": "Offline release preparation.",
+    "authors": [
+      "PipeLang contributors"
+    ],
+    "license": "Apache-2.0",
+    "repository": "https://github.com/Dockpipe-Industries/pipelang-packages",
+    "homepage": "https://pipelang.dev",
+    "keywords": [
+      "publishing"
+    ],
+    "readme": "README.md"
+  },
+  "registry": "pipelang-production",
+  "sdk_sha256": "561ec5a3b45c45a5b3ec007fa98cd0e20b575df21002d12e236c550dec6593d3",
+  "dependencies": [
+    "Publishing.Core@0.1.0",
+    "Publishing.Bash@0.1.0",
+    "Publishing.CRAN@0.1.0",
+    "Publishing.Cargo@0.1.0",
+    "Publishing.Composer@0.1.0",
+    "Publishing.Conan@0.1.0",
+    "Publishing.Go@0.1.0",
+    "Publishing.LuaRocks@0.1.0",
+    "Publishing.Maven@0.1.0",
+    "Publishing.Npm@0.1.0",
+    "Publishing.NuGet@0.1.0",
+    "Publishing.PipeLang@0.1.0",
+    "Publishing.Pub@0.1.0",
+    "Publishing.PyPI@0.1.0",
+    "Publishing.RubyGems@0.1.0",
+    "Publishing.SwiftPM@0.1.0",
+    "Publishing.Vcpkg@0.1.0"
+  ],
+  "publishers": [
+    {
+      "name": "Publishing.Core",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Bash",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.CRAN",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Cargo",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Composer",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Conan",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Go",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.LuaRocks",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Maven",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Npm",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.NuGet",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.PipeLang",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Pub",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.PyPI",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.RubyGems",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.SwiftPM",
+      "publisher": "pipelang"
+    },
+    {
+      "name": "Publishing.Vcpkg",
+      "publisher": "pipelang"
+    }
+  ],
+  "sdk_imports": {
+    "libraries": [
+      "PipeLang.Json",
+      "PipeLang.Native",
+      "PipeLang.Packages",
+      "PipeLang.Processes"
+    ]
+  }
+}

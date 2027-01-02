@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Pub;
+
+import PipeLang.Json;
+
+/// <summary>Review fields for a Dart pubspec with delivery disabled.</summary>
+public json(snake_case) Record PubSpec {
+    public string name;
+    public string version;
+    public string description;
+    public string repository;
+    public PubEnvironment environment;
+    public string publish_to;
+}

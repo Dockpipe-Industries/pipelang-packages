@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.NuGet;
+
+import PipeLang.Json;
+
+/// <summary>Pin the offline build and install checks to a locally installed .NET 8 SDK.</summary>
+public json(identity) Record DotNetSelection {
+    public Dictionary<string,string> sdk;
+}

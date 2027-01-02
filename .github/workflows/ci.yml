@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       dockpipe_m6:
-        description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
+        description: Reserved for compatibility. This revision always uses hosted macOS ARM64.
         type: boolean
         default: false
   push:
@@ -214,13 +214,23 @@ jobs:
       runner: ubuntu-24.04
       architecture: x86_64
 
+  publishing:
+    needs: change-scope
+    if: *run-native
+    uses: ./.github/workflows/ci-publishing.yml
+
   test:
-    needs: [change-scope, linux-x64]
+    needs: [change-scope, linux-x64, publishing]
     if: >-
       ${{ !cancelled() && (needs.linux-x64.result != 'skipped' ||
       (needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true')) }}
     runs-on: ubuntu-24.04
     steps:
+      - name: Require standalone publisher qualification
+        if: ${{ needs.linux-x64.result != 'skipped' }}
+        env:
+          PUBLISHING_RESULT: ${{ needs.publishing.result }}
+        run: test "$PUBLISHING_RESULT" = success
       - name: Require native CI or verified identical trees
         env:
           NATIVE_RESULT: ${{ needs.linux-x64.result }}

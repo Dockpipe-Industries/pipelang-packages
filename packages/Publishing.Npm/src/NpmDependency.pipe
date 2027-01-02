@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Npm;
+
+import PipeLang.Json;
+
+/// <summary>Installed direct dependency identity and edges needed for offline installation.</summary>
+public json(identity) Record NpmDependency {
+    public string name;
+    public string version;
+    public Dictionary<string,string>? dependencies;
+    public Dictionary<string,string>? peerDependencies;
+    public Dictionary<string,string>? optionalDependencies;
+}

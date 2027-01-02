@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+import PipeLang.Packages;
+import PipeLang.Processes;
+
+/// <summary>Local staging operations shared by npm and NuGet candidate builders.</summary>
+public Class SdkTools {
+    /// <summary>Accept a new empty workspace, explicit absolute executable search roots and a physical source.</summary>
+    public static Result<void,string> Setup(string directory,
+        string source,
+        string searchPath,
+        CancellationToken token) {
+        if (!string.StartsWith(directory, "/") || !string.StartsWith(source, "/") ||
+            string.Utf8Length(searchPath) > 8192 || directory == "/" || source == directory)
+            return Result<void,string>.Failure("sdk.invalid_workspace");
+
+        foreach (string path in Format.Fields(searchPath, ":")) {
+            if (!string.StartsWith(path, "/"))
+                return Result<void,string>.Failure("sdk.invalid_search_path");
+        }
+
+        var system = new SystemProjectFiles();
+        string workspace = try system.ResolveDirectory(directory, token);
+        string project = try system.ResolveDirectory(source, token);
+
+        if (workspace != directory || project != source)
+            return Result<void,string>.Failure("sdk.noncanonical_path");
+
+        string entries = try Host.Execute("find", [workspace, "-mindepth", "1", "-print", "-quit"], token);
+        if (entries != "")
+            return Result<void,string>.Failure("sdk.workspace_occupied");
+
+        string created = try Host.Execute("mkdir", ["-m", "700", "--", workspace + "/home",
+            workspace + "/stage"], token);
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Stage a previously validated relative SDK path, rejecting links and non-regular files.</summary>
+    public static Result<void,string> Stage(string source,
+        string stage,
+        List<string> files,
+        CancellationToken token) {
+        var system = new SystemProjectFiles();
+        foreach (string file in files) {
+            string destination = stage;
+            var parts = Format.Fields(file, "/");
+
+            for (int index = 0; index < parts.Count; index = index + 1) {
+                string segment = parts.At(index);
+                if (!Format.Safe(segment))
+                    return Result<void,string>.Failure("sdk.invalid_file");
+
+                destination = destination + "/" + segment;
+                if (index < parts.Count - 1)
+                    try system.EnsureDirectory(destination, token);
+            }
+
+            string input = try system.ResolveDirectory(source + "/" + file, token);
+            string kind = try Host.Execute("find", [input, "-maxdepth", "0", "-type", "f",
+                "-size", "+0c", "-size", "-16777217c", "-printf", "%y"], token);
+
+            if (kind != "f")
+                return Result<void,string>.Failure("sdk.invalid_input");
+
+            string copied = try Host.Execute("cp", ["--no-dereference", "--", input, destination], token);
+            string verified = try system.ResolveDirectory(destination, token);
+
+            if (verified != destination)
+                return Result<void,string>.Failure("sdk.invalid_copy");
+        }
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Run a local candidate tool with a two-minute deadline and fresh settings.</summary>
+    public static Result<string,string> Run(string directory,
+        string searchPath,
+        string home,
+        Array<string> arguments,
+        CancellationToken token) {
+        if (arguments.Length < 2)
+            return Result<string,string>.Failure("sdk.invalid_tool");
+
+        string tool = arguments.At(0);
+        string action = arguments.At(1);
+        bool dotnet = tool == "dotnet" && (action == "restore" || action == "pack" || action == "build");
+        bool install = (tool == "npm" || tool == "yarn" || tool == "pnpm") && action == "install";
+
+        if (!dotnet && !install && !(tool == "npm" && action == "pack"))
+            return Result<string,string>.Failure("sdk.invalid_tool");
+
+        Array<string> environment = ["-i", "PATH=" + searchPath, "HOME=" + home, "TMPDIR=" + home,
+            "DOTNET_CLI_HOME=" + home, "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1",
+            "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true", "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+            "NUGET_PACKAGES=" + home + "/packages", "NUGET_HTTP_CACHE_PATH=" + home + "/http",
+            "COREPACK_ENABLE_NETWORK=0", "NPM_CONFIG_USERCONFIG=" + home + "/user.npmrc",
+            "NPM_CONFIG_GLOBALCONFIG=" + home + "/global.npmrc", "NPM_CONFIG_CACHE=" + home + "/npm",
+            "NPM_CONFIG_OFFLINE=true", "NPM_CONFIG_UPDATE_NOTIFIER=false", "NPM_CONFIG_IGNORE_SCRIPTS=true",
+            "YARN_IGNORE_PATH=1", "YARN_DISABLE_SELF_UPDATE_CHECK=true", "YARN_ENABLE_NETWORK=0",
+            "PNPM_DISABLE_SELF_UPDATE_CHECK=true", "LC_ALL=C.UTF-8"];
+
+        var command = Array<string>.Create(environment.Length + arguments.Length, "");
+        for (int index = 0; index < environment.Length; index = index + 1)
+            command.Set(index, environment.At(index));
+
+        for (int index = 0; index < arguments.Length; index = index + 1)
+            command.Set(environment.Length + index, arguments.At(index));
+
+        var process = Process.Run("/usr/bin/env", command, directory, 120000, 65536, 65536, token);
+        if (token.IsCancellationRequested || process.outcome == ProcessOutcome.Cancelled)
+            return Result<string,string>.Cancelled("sdk.cancelled");
+        if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 ||
+            process.cleanupError != 0 || process.stdoutTruncated || process.stderrTruncated)
+            return Result<string,string>.Failure("sdk.tool_failed " + tool + " " + action);
+
+        return Result<string,string>.Success(process.stdout.DecodeUtf8());
+    }
+}

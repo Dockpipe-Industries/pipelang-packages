@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+import PipeLang.Json;
+
+/// <summary>Data for a human approval boundary. No transport or credential material.</summary>
+public json(snake_case) Record RegistryReview {
+    public int schema;
+    public string ecosystem;
+    public string name;
+    public string version;
+    public string previous;
+    public string operation;
+    public string destination;
+    public string repository;
+    public string registration;
+    public string authentication;
+    public string authority;
+    public bool published;
+}
+
+/// <summary>Distinguish a failed local preparation from an unavailable remote action.</summary>
+public Record PublishingError {
+    public Ecosystem ecosystem;
+    public ReleaseAction operation;
+    public string code;
+}

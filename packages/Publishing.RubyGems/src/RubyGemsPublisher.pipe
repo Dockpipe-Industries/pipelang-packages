@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.RubyGems;
+
+import PipeLang.Packages;
+import Publishing.Core;
+
+/// <summary>Prepare a pure Ruby gem from explicit source files with no custom build hooks.</summary>
+public Class RubyGemsPublisher {
+    // Only literal metadata is admitted. Single quotes disable Ruby interpolation.
+    private static bool Literal(string text) {
+        for (int index = 0; index < string.Utf8Length(text); index = index + 1) {
+            int code = string.ByteAtOr(text, index, -1);
+            if (code < 32 || code == 39 || code == 92 || code == 127)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Generate a metadata-only gem specification and an owner review checklist.</summary>
+    /// <param name="request">A stable release with explicit top-level Ruby files.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Unpublished metadata, cancellation or validation failure.</returns>
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
+        try ReleasePolicy.Validate(request, token);
+        if (request.ecosystem != Ecosystem.RubyGems || request.scope != "" || !Format.Safe(request.name) ||
+            !Literal(request.description) || request.archive_url != "" ||
+            request.archive_sha256 != "" || request.archive_sha512 != "")
+            return Result<ReleasePlan,string>.Failure("rubygems.invalid_request");
+
+        string source = try SdkSelection.Directory(request, token);
+        string entries = "";
+
+        foreach (string file in request.files) {
+            int length = string.Utf8Length(file);
+            if (length <= 3 || !Format.Safe(file) || string.Utf8Slice(file, length - 3, 3) != ".rb")
+                return Result<ReleasePlan,string>.Failure("rubygems.expected_ruby_file");
+            if (entries != "")
+                entries = entries + ", ";
+            entries = entries + "'lib/" + file + "'";
+        }
+
+        string gemspec = "Gem::Specification.new do |spec|\n" +
+            "  spec.name = '" + request.name + "'\n" +
+            "  spec.version = '" + request.version + "'\n" +
+            "  spec.summary = '" + request.description + "'\n" +
+            "  spec.homepage = '" + request.repository + "'\n" +
+            "  spec.license = '" + request.license + "'\n" +
+            "  spec.authors = ['Local Candidate']\n" +
+            "  spec.files = [" + entries + "]\n" +
+            "  spec.require_paths = ['lib']\nend\n";
+
+        var files = List<ReleaseFile>.Empty();
+        files.Add(ReleaseFile(request.name + ".gemspec", gemspec));
+
+        var steps = List<string>.Empty();
+        if (request.action == ReleaseAction.Update)
+            steps.Add("Verify gem ownership and compare exported methods with " + request.previous + ".");
+        else
+            steps.Add("Check gem name availability and identify the authorized owner.");
+        steps.Add("Review the files selected from " + source + " and replace the candidate author.");
+        steps.Add("Declare runtime dependencies and verify the installed gem with the required native libraries.");
+        steps.Add("Keep the local gem unpublished. The owner must approve any future submission and verify it.");
+
+        return Result<ReleasePlan,string>.Success(ReleasePlan("https://rubygems.org",
+            "Authorized RubyGems owner or trusted publisher", files, steps));
+    }
+
+    /// <summary>Build and install the local gem, then compare the installed Ruby files with the staged bytes.</summary>
+    /// <param name="request">Explicit selection of trusted Ruby sources.</param>
+    /// <param name="root">Fresh private absolute directory for staging and installation.</param>
+    /// <param name="searchPath">Absolute executable directories providing gem and Ruby.</param>
+    /// <param name="token">Interrupts staging and local commands.</param>
+    /// <returns>The archive filename, cancellation or an input, build or install failure.</returns>
+    public static Result<string,string> Build(ReleaseRequest request,
+        string root,
+        string searchPath,
+        CancellationToken token) {
+        var plan = try Prepare(request, token);
+        try SdkTools.Setup(root, request.source, searchPath, token);
+
+        string stage = root + "/stage";
+        string home = root + "/home";
+        string client = root + "/client";
+        string identity = request.name + "-" + request.version;
+        string archive = identity + ".gem";
+        var directories = try Host.Execute("mkdir", ["-m", "700", "--", stage + "/lib", client], token);
+        try SdkTools.Stage(request.source, stage + "/lib", request.files, token);
+
+        var specification = plan.files.At(0);
+        try File.WriteBytesAtomic(stage + "/" + specification.path,
+            ByteBuffer.FromUtf8(specification.content), 65536, token);
+
+        var built = try GitCandidate.Local(stage, searchPath, home,
+            ["gem", "build", specification.path, "--norc", "--output", root + "/" + archive], token);
+
+        var installed = try GitCandidate.Local(root, searchPath, home,
+            ["gem", "install", "--local", "--norc", "--no-document", "--install-dir", client,
+                root + "/" + archive], token);
+
+        foreach (string file in request.files) {
+            string received = client + "/gems/" + identity + "/lib/" + file;
+            var compared = try Host.Execute("cmp", ["--", stage + "/lib/" + file, received], token);
+        }
+
+        return Result<string,string>.Success(archive);
+    }
+}

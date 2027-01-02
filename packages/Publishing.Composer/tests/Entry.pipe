@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: Apache-2.0
+module ComposerTests;
+import Publishing.Core;
+import Publishing.Composer;
+
+public Class Entry {
+    /// <summary>Check the installed TestPipe tree and the update transition.</summary>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var files = List<string>.Empty();
+        files.Add("Report.php");
+        files.Add("TestPipeException.php");
+
+        var request = ReleaseRequest(1, Ecosystem.Composer, ReleaseAction.Update, "dockpipe/testpipe-sdk", "1.0.0", "0.9.0",
+            "https://github.com/Dockpipe-Industries/testpipe", "Testing SDK", "Apache-2.0",
+            args.At(0), "", "", "", "TestPipe", files);
+        request.name = "dockpipe/test..sdk";
+
+        if (!ComposerPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("invalid Composer name accepted");
+
+        request.name = "dockpipe/testpipe-sdk";
+        request.scope = "Not-A-Namespace";
+
+        if (!ComposerPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("invalid PHP namespace accepted");
+
+        request.scope = "Acme\\Sdk";
+        var nested = try ComposerPublisher.Prepare(request, token);
+
+        if (string.Utf8IndexOf(nested.files.At(0).content, "Acme\\\\Sdk\\\\", 0) < 0)
+            return Result<void,string>.Failure("lost PSR-4 namespace hierarchy");
+
+        request.scope = "Acme\\\\Sdk";
+        if (!ComposerPublisher.Prepare(request, token).IsFailure)
+            return Result<void,string>.Failure("empty namespace component accepted");
+
+        request.scope = "TestPipe";
+        var bundle = try ComposerPublisher.Build(request, args.At(1), args.At(2), token);
+
+        if (bundle != "dockpipe--testpipe-sdk-1.0.0.bundle")
+            return Result<void,string>.Failure("composer.bundle_missing");
+
+        return Result<void,string>.Success();
+    }
+}

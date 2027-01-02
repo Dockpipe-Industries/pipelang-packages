@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+module SwiftTests;
+import Publishing.Core;
+import Publishing.SwiftPM;
+
+public Class Entry {
+    /// <summary>Build and install a reviewed, native-backed TestPipe candidate.</summary>
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        var files = List<string>.Empty();
+        files.Add("Package.swift");
+        files.Add("CTestPipe/module.modulemap");
+        files.Add("CTestPipe/shim.h");
+        files.Add("TestPipe/Report.swift");
+
+        var request = ReleaseRequest(1, Ecosystem.SwiftPM, ReleaseAction.Create, "TestPipe", "1.0.0", "",
+            "https://github.com/Dockpipe-Industries/testpipe", "Testing SDK", "Apache-2.0",
+            args.At(0), "", "", "", "", files);
+
+        var bundle = try SwiftPublisher.Build(request, args.At(1), args.At(2), args.At(3), token);
+        if (bundle != "TestPipe-1.0.0.bundle")
+            return Result<void,string>.Failure("swiftpm.bundle_missing");
+
+        return Result<void,string>.Success();
+    }
+}

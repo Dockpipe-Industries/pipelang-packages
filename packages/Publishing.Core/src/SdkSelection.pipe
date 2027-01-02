@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+import PipeLang.Packages;
+
+/// <summary>Check portable source names for a schema 1 SDK release dry run.</summary>
+public Class SdkSelection {
+    /// <summary>Validate explicit paths and derive the source directory relative to its parent.</summary>
+    /// <param name="request">Release with one absolute project directory and selected relative files.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The source directory name, a path error, or cancellation.</returns>
+    public static Result<string,string> Directory(ReleaseRequest request, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<string,string>.Cancelled("publishing.cancelled");
+        if (!string.StartsWith(request.source, "/") || string.Utf8Length(request.source) > 4096 ||
+            request.files.Count == 0 || request.files.Count > 128)
+            return Result<string,string>.Failure("publishing.invalid_sdk_selection");
+
+        var parts = Format.Fields(request.source, "/");
+        string directory = parts.At(parts.Count - 1);
+
+        if (!Format.Safe(directory))
+            return Result<string,string>.Failure("publishing.invalid_sdk_directory");
+
+        string seen = "\n";
+        foreach (string file in request.files) {
+            if (token.IsCancellationRequested)
+                return Result<string,string>.Cancelled("publishing.cancelled");
+            if (string.Utf8Length(file) > 512)
+                return Result<string,string>.Failure("publishing.invalid_sdk_file");
+
+            foreach (string component in Format.Fields(file, "/")) {
+                if (!Format.Safe(component))
+                    return Result<string,string>.Failure("publishing.invalid_sdk_file");
+            }
+
+            string folded = Format.Fold(file);
+            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
+                return Result<string,string>.Failure("publishing.duplicate_sdk_file");
+
+            seen = seen + folded + "\n";
+        }
+
+        return Result<string,string>.Success(directory);
+    }
+}
