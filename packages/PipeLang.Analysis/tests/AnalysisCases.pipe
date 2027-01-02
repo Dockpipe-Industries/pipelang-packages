@@ -10,20 +10,25 @@ public Class AnalysisCases {
         var point = Location(2, "src/example.pipe", 3);
         var points = List<Location>.Empty();
         points.Add(point);
+
         var locations = Locations(points, false);
         var combined = try Analysis.Combine(locations, locations, 1, token);
+
         if (combined.Items.Count != 1 || combined.Truncated)
             return Result<void,string>.Failure("analysis.duplicate_at_limit");
 
         var invalid = List<Location>.Empty();
         invalid.Add(Location(0, "src/../outside", 0));
+
         if (!Analysis.Combine(locations, Locations(invalid, false), 2, token).IsFailure)
             return Result<void,string>.Failure("analysis.invalid_path_accepted");
 
         var sources = List<string>.Empty();
         sources.Add(point.File);
+
         var facts = Evidence(1, "workspace", "revision", point.File, locations, locations);
         var resolved = try Analysis.Resolve(facts, "workspace", "revision", sources, 2, token);
+
         if (resolved.Status != "definitions-and-references" || resolved.Items.Count != 1)
             return Result<void,string>.Failure("analysis.expected_evidence");
 
@@ -33,8 +38,10 @@ public Class AnalysisCases {
 
         var partial = Evidence(1, "workspace", "revision", point.File, locations, Locations(points, true));
         var result = try Analysis.Resolve(partial, "workspace", "revision", sources, 2, token);
+
         if (result.Status != "partial" || result.Items.Count != 0)
             return Result<void,string>.Failure("analysis.incomplete_evidence");
+
         return Result<void,string>.Success();
     }
 }
