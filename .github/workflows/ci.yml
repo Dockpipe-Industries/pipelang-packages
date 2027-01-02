@@ -253,12 +253,12 @@ jobs:
       ${{ !cancelled() && needs.source-policy.result == 'success' && (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
-    uses: Dockpipe-Industries/pipelang-packages/.github/workflows/ci-platform.yml@c3152a2e455deceacea49d4cd2357bf932f3b983
+    # Qualify declared SDK imports on hosted ARM64 until the workflow is approved for M6.
+    uses: ./.github/workflows/ci-platform.yml
     with:
       runner: macos-26
       architecture: arm64
-      # Build dev packages on fresh runners isolated from M6 PR jobs.
-      hosted-only: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+      hosted-only: true
   test-macos-arm64:
     needs: macos-arm64
     if: ${{ !cancelled() && needs.macos-arm64.result != 'skipped' }}

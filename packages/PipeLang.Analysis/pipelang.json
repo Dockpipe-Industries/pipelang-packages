@@ -1,0 +1,28 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "package": {
+    "name": "PipeLang.Analysis",
+    "version": "0.1.0",
+    "description": "Bounded semantic location selection and revision-bound evidence for language services.",
+    "authors": [
+      "PipeLang contributors"
+    ],
+    "license": "Apache-2.0",
+    "repository": "https://github.com/Dockpipe-Industries/pipelang-packages",
+    "homepage": "https://pipelang.dev",
+    "keywords": [
+      "analysis",
+      "navigation"
+    ],
+    "readme": "README.md"
+  },
+  "registry": "pipelang-production",
+  "sdk_sha256": "5bb6f94c92d10bc12252411e6ccb0aee71b81407b487487d28b07effad2e0717",
+  "dependencies": [],
+  "publishers": [],
+  "sdk_imports": {
+    "libraries": [
+      "PipeLang.Json"
+    ]
+  }
+}
