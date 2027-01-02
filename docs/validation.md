@@ -69,3 +69,21 @@ seven days. Extract it in a fresh directory. Run
 `sha256sum --check SHA256SUMS` there to check the executable bytes. This smoke test covers
 one local packaging path. It provides no evidence of registry acceptance
 or execution on other operating systems.
+
+## Reviewer libraries
+
+The platform job checks PipeLang.Analysis using the JSON library from
+each platform's pinned SDK. PipeLang.Learning has no imports and uses
+the standalone model check. The two packages have no registry dependencies.
+Their manifests pin the Linux x64 SDK used for production packaging.
+Use the verified SDK from `sdk-dev-e2f4dab806f4719befc6824474fece38a6eab48f`
+for `pipelang package pack --publisher pipelang` in a clean copy of each
+package. CI checks source compatibility separately with its platform SDKs.
+The 0.1.0 releases are immutable. Use a new version for changes.
+
+For native Linux x64 consumer tests, stage each package's tests in the
+source directory of an empty project. Reference the package's library.json
+by digest and add its declared SDK imports. Build the entry named in the
+package README and run it with no arguments. Run outside the producer
+checkout with the SDK and link inputs supplied explicitly. The platform
+source checks do not execute these native tests.

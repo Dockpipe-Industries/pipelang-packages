@@ -1,0 +1,1 @@
+{"protocol":"pipelang.source-library.v1","name":"PipeLang.Learning","version":"0.1.1","source_root":"src","sources":[{"path":"BinaryRate.pipe","sha256":"870cd285269a3d0dfb62346b97715e311fc5cba1d456a5ae146f26ea6abe461e"},{"path":"Rates.pipe","sha256":"c3f82e84ac09259ba5218bc93b94e3eb4f605df5663a9d23510e628f474ad8cd"}]}

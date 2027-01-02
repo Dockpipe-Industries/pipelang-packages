@@ -1,0 +1,26 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "package": {
+    "name": "PipeLang.Learning",
+    "version": "0.1.1",
+    "description": "Bounded binary observations and smoothed categorical rates.",
+    "authors": [
+      "PipeLang contributors"
+    ],
+    "license": "Apache-2.0",
+    "repository": "https://github.com/Dockpipe-Industries/pipelang-packages",
+    "homepage": "https://pipelang.dev",
+    "keywords": [
+      "learning",
+      "statistics"
+    ],
+    "readme": "README.md"
+  },
+  "registry": "pipelang-production",
+  "sdk_sha256": "561ec5a3b45c45a5b3ec007fa98cd0e20b575df21002d12e236c550dec6593d3",
+  "dependencies": [],
+  "publishers": [],
+  "sdk_imports": {
+    "libraries": []
+  }
+}

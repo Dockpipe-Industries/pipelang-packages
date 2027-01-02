@@ -263,11 +263,11 @@ jobs:
       ${{ !cancelled() && needs.source-policy.result == 'success' && (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    # Qualify declared SDK imports on hosted ARM64 until the workflow is approved for M6.
     uses: ./.github/workflows/ci-platform.yml
     with:
       runner: macos-26
       architecture: arm64
-      # Keep local workflow changes on hosted runners. Repin a reviewed revision before enabling M6.
       hosted-only: true
   test-macos-arm64:
     needs: macos-arm64
