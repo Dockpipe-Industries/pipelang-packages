@@ -11,7 +11,7 @@ public Class Entry {
     /// <param name="token">Supply a cancelled token to exercise cancellation propagation.</param>
     public static Result<void,string> Main(Array<string> args, CancellationToken token) {
         var selection = List<string>.Empty();
-        var request = ReleaseRequest(1, "pub", "create", "sample_reports", "1.10.0", "",
+        var request = ReleaseRequest(1, Ecosystem.Pub, ReleaseAction.Create, "sample_reports", "1.10.0", "",
             "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
             "/projects/sample_reports", "", "", "", "", selection);
 
@@ -38,7 +38,7 @@ public Class Entry {
             spec.environment.sdk != ">=3.0.0 <4.0.0")
             return Result<void,string>.Failure("wrong Dart package metadata");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = "1.9.0";
 
         var updated = try PubPublisher.Prepare(request, token);

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+module Publishing.Core;
+
+/// <summary>Convert the public schema spellings at the release document boundary.</summary>
+public Class ReleaseWire {
+    /// <summary>Decode one case-sensitive ecosystem identifier.</summary>
+    public static Result<Ecosystem,string> ParseEcosystem(string value) {
+        if (value == "bash")
+            return Result<Ecosystem,string>.Success(Ecosystem.Bash);
+
+        if (value == "cran")
+            return Result<Ecosystem,string>.Success(Ecosystem.CRAN);
+
+        if (value == "cargo")
+            return Result<Ecosystem,string>.Success(Ecosystem.Cargo);
+
+        if (value == "composer")
+            return Result<Ecosystem,string>.Success(Ecosystem.Composer);
+
+        if (value == "conan")
+            return Result<Ecosystem,string>.Success(Ecosystem.Conan);
+
+        if (value == "go")
+            return Result<Ecosystem,string>.Success(Ecosystem.Go);
+
+        if (value == "luarocks")
+            return Result<Ecosystem,string>.Success(Ecosystem.LuaRocks);
+
+        if (value == "maven")
+            return Result<Ecosystem,string>.Success(Ecosystem.Maven);
+
+        if (value == "npm")
+            return Result<Ecosystem,string>.Success(Ecosystem.Npm);
+
+        if (value == "nuget")
+            return Result<Ecosystem,string>.Success(Ecosystem.NuGet);
+
+        if (value == "pipelang")
+            return Result<Ecosystem,string>.Success(Ecosystem.PipeLang);
+
+        if (value == "pub")
+            return Result<Ecosystem,string>.Success(Ecosystem.Pub);
+
+        if (value == "pypi")
+            return Result<Ecosystem,string>.Success(Ecosystem.PyPI);
+
+        if (value == "rubygems")
+            return Result<Ecosystem,string>.Success(Ecosystem.RubyGems);
+
+        if (value == "swiftpm")
+            return Result<Ecosystem,string>.Success(Ecosystem.SwiftPM);
+
+        if (value == "vcpkg")
+            return Result<Ecosystem,string>.Success(Ecosystem.Vcpkg);
+
+        return Result<Ecosystem,string>.Failure("publishing.unsupported_ecosystem");
+    }
+
+    /// <summary>Encode an admitted ecosystem for a schema 1 receipt.</summary>
+    public static string EcosystemName(Ecosystem value) {
+        switch (value) {
+            case Ecosystem.Bash:
+                return "bash";
+            case Ecosystem.CRAN:
+                return "cran";
+            case Ecosystem.Cargo:
+                return "cargo";
+            case Ecosystem.Composer:
+                return "composer";
+            case Ecosystem.Conan:
+                return "conan";
+            case Ecosystem.Go:
+                return "go";
+            case Ecosystem.LuaRocks:
+                return "luarocks";
+            case Ecosystem.Maven:
+                return "maven";
+            case Ecosystem.Npm:
+                return "npm";
+            case Ecosystem.NuGet:
+                return "nuget";
+            case Ecosystem.PipeLang:
+                return "pipelang";
+            case Ecosystem.Pub:
+                return "pub";
+            case Ecosystem.PyPI:
+                return "pypi";
+            case Ecosystem.RubyGems:
+                return "rubygems";
+            case Ecosystem.SwiftPM:
+                return "swiftpm";
+            case Ecosystem.Vcpkg:
+                return "vcpkg";
+        }
+    }
+
+    /// <summary>Decode one case-sensitive action identifier.</summary>
+    public static Result<ReleaseAction,string> ParseAction(string value) {
+        if (value == "create")
+            return Result<ReleaseAction,string>.Success(ReleaseAction.Create);
+
+        if (value == "update")
+            return Result<ReleaseAction,string>.Success(ReleaseAction.Update);
+
+        return Result<ReleaseAction,string>.Failure("publishing.invalid_transition");
+    }
+
+    /// <summary>Encode an admitted action for a schema 1 receipt.</summary>
+    public static string ActionName(ReleaseAction value) {
+        switch (value) {
+            case ReleaseAction.Create:
+                return "create";
+            case ReleaseAction.Update:
+                return "update";
+        }
+    }
+
+    /// <summary>Bind a decoded document to its domain types.</summary>
+    public static Result<ReleaseRequest,string> Decode(ReleaseDocument document) {
+        var ecosystem = try ParseEcosystem(document.ecosystem);
+        var action = try ParseAction(document.action);
+
+        var request = ReleaseRequest(document.schema, ecosystem, action, document.name,
+            document.version, document.previous, document.repository, document.description,
+            document.license, document.source, document.archive_sha256, document.archive_sha512,
+            document.archive_url, document.scope, document.files);
+        return Result<ReleaseRequest,string>.Success(request);
+    }
+}

@@ -11,7 +11,7 @@ public Class Entry {
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         string root = args.At(0);
         string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        var request = ReleaseRequest(1, "conan", "create", "sample", "1.0.0", "",
+        var request = ReleaseRequest(1, Ecosystem.Conan, ReleaseAction.Create, "sample", "1.0.0", "",
             "https://github.com/example/sample", "Sample SDK", "MIT", root, digest, "",
             "https://example.org/sample-1.0.0.tar.gz", "Sample::sample_sdk", List<string>.Empty());
 
@@ -34,7 +34,7 @@ public Class Entry {
             string.Utf8IndexOf(first.files.At(1).content, digest, 0) < 0)
             return Result<void,string>.Failure("incorrect ConanCenter data");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = "1.0.0";
         request.version = "1.1.0";
         request.archive_url = "https://example.org/sample-1.1.0.tar.gz";

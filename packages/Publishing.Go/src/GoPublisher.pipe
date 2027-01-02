@@ -153,7 +153,7 @@ public Class GoPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "go" || request.scope != "" || request.files.Count != 0)
+        if (request.ecosystem != Ecosystem.Go || request.scope != "" || request.files.Count != 0)
             return Result<ReleasePlan,string>.Failure("go.invalid_request");
 
         string prefix = try TagPrefix(request);
@@ -173,7 +173,7 @@ public Class GoPublisher {
         string tag = "${prefix}v${request.version}";
         string previousTag = "";
 
-        if (request.action == "update")
+        if (request.action == ReleaseAction.Update)
             previousTag = "${prefix}v${request.previous}";
 
         string consumer = "${request.name}@v${request.version}";
@@ -183,7 +183,7 @@ public Class GoPublisher {
         files.Add(ReleaseFile("go-release.json", encoded.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "update") {
+        if (request.action == ReleaseAction.Update) {
             steps.Add("Compare the API and dependency graph with " + previousTag + ". Keep the old tag immutable.");
         } else {
             steps.Add("Check ownership and visibility of " + request.repository + " and the module path.");

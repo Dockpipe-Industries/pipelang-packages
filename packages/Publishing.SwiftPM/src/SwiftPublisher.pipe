@@ -29,7 +29,7 @@ public Class SwiftPublisher {
         var selected = try SdkSelection.Directory(request, token);
         string name = request.name;
 
-        if (request.ecosystem != "swiftpm" || !Format.Safe(name) || string.Utf8IndexOf(name, ".", 0) >= 0 ||
+        if (request.ecosystem != Ecosystem.SwiftPM || !Format.Safe(name) || string.Utf8IndexOf(name, ".", 0) >= 0 ||
             string.Utf8IndexOf(name, "-", 0) >= 0 || string.Utf8Length(name) > 80)
             return Result<ReleasePlan,string>.Failure("swiftpm.invalid_module");
 
@@ -57,7 +57,7 @@ public Class SwiftPublisher {
         files.Add(ReleaseFile("Package.swift", bytes.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "create")
+        if (request.action == ReleaseAction.Create)
             steps.Add("Review a dedicated Git repository with Package.swift at the root. Request inclusion in Swift Package Index separately.");
         else
             steps.Add("Review the public API against " + request.previous + " and keep existing tags immutable.");

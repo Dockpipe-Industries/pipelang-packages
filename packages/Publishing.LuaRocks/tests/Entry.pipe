@@ -12,7 +12,7 @@ public Class Entry {
         var files = List<string>.Empty();
         files.Add("testpipe.lua");
 
-        var request = ReleaseRequest(1, "luarocks", "create", "testpipe", "1.0.0", "",
+        var request = ReleaseRequest(1, Ecosystem.LuaRocks, ReleaseAction.Create, "testpipe", "1.0.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "TestPipe reporting SDK", "Apache-2.0",
             args.At(0), "", "", "", "sdk/lua", files);
 
@@ -34,7 +34,7 @@ public Class Entry {
                 return Result<void,string>.Failure("unexpected archive");
         }
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = request.version;
         request.version = "1.1.0";
 

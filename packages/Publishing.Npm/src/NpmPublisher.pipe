@@ -43,7 +43,7 @@ public Class NpmPublisher {
     /// <summary>Validate the request and return the project directory name for the manifest.</summary>
     public static Result<string,string> Validate(ReleaseRequest request, CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "npm" || request.scope != "" || !ValidName(request.name))
+        if (request.ecosystem != Ecosystem.Npm || request.scope != "" || !ValidName(request.name))
             return Result<string,string>.Failure("npm.invalid_identity");
 
         string source = try SdkSelection.Directory(request, token);
@@ -86,7 +86,7 @@ public Class NpmPublisher {
         files.Add(ReleaseFile("sdk-release.json", encoded.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "create")
+        if (request.action == ReleaseAction.Create)
             steps.Add("Check name and scope ownership and confirm intended package visibility.");
         else
             steps.Add("Verify maintainer rights and compare exports and dependencies with " + request.previous + ".");

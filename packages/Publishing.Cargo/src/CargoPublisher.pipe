@@ -129,7 +129,7 @@ public Class CargoPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "cargo" || request.files.Count != 0 || !CrateName(request.name) ||
+        if (request.ecosystem != Ecosystem.Cargo || request.files.Count != 0 || !CrateName(request.name) ||
             request.archive_url != "" || request.archive_sha256 != "" || request.archive_sha512 != "" ||
             (request.scope != "" && (!CrateName(request.scope) || request.scope == request.name)))
             return Result<ReleasePlan,string>.Failure("cargo.invalid_request");
@@ -150,7 +150,7 @@ public Class CargoPublisher {
         files.Add(ReleaseFile("crate-review.json", encoded.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "update") {
+        if (request.action == ReleaseAction.Update) {
             steps.Add("Verify crate ownership and compare public APIs against " + request.previous + ".");
         } else {
             steps.Add("Check crates.io name availability and verify the maintainer account.");

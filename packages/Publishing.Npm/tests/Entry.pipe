@@ -12,8 +12,9 @@ public Class Entry {
     public static Result<void,string> Main(Array<string> args, CancellationToken token) {
         if (args.Length == 3 || args.Length == 4) {
             var bytes = try File.ReadBytes(args.At(0), 262144, token);
-            var input = try ReleaseRequestJsonCodec.DecodeOwned(bytes,
+            var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes,
                 new JsonReadLimits { inputBytes = 262144 }, true, token);
+            var input = try ReleaseWire.Decode(document);
 
             bool privatePackage = try NpmPublisher.IsPrivate(input, token);
             string archive = "";
@@ -42,7 +43,7 @@ public Class Entry {
         selection.Add("dist/index.js");
         selection.Add("dist/index.d.ts");
 
-        var request = ReleaseRequest(1, "npm", "create", "@dockpipe/testpipe", "1.10.0", "",
+        var request = ReleaseRequest(1, Ecosystem.Npm, ReleaseAction.Create, "@dockpipe/testpipe", "1.10.0", "",
             "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
             "/projects/typescript", "", "", "", "", selection);
 
@@ -93,7 +94,7 @@ public Class Entry {
             target.consumers.At(1) != "yarn" || target.consumers.At(2) != "pnpm")
             return Result<void,string>.Failure("wrong npm consumers or file selection");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = "1.9.0";
 
         var updated = try NpmPublisher.Prepare(request, token);

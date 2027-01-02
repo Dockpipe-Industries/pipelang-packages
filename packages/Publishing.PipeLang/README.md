@@ -14,7 +14,7 @@ verified SDK that includes the package client. DockPipe is optional.
 ```pipelang
 var files = List<string>.Empty();
 files.Add("Temperature.pipe");
-var request = ReleaseRequest(1, "pipelang", "create", "Example.Temperature", "0.1.0", "",
+var request = ReleaseRequest(1, Ecosystem.PipeLang, ReleaseAction.Create, "Example.Temperature", "0.1.0", "",
     "https://example.org/temperature", "Temperature conversions", "MIT", source,
     "", "", "", "team", files);
 var plan = try PipeLangPublisher.Prepare(request, token);

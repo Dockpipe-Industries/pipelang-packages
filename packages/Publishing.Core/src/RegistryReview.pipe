@@ -21,7 +21,7 @@ public json(snake_case) Record RegistryReview {
 
 /// <summary>Distinguish a failed local preparation from an unavailable remote action.</summary>
 public Record PublishingError {
-    public string ecosystem;
-    public string operation;
+    public Ecosystem ecosystem;
+    public ReleaseAction operation;
     public string code;
 }

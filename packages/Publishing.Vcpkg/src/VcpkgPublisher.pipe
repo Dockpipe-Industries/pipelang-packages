@@ -13,7 +13,7 @@ public Class VcpkgPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "vcpkg" || !ReleasePolicy.ValidDigest(request.archive_sha512, 128))
+        if (request.ecosystem != Ecosystem.Vcpkg || !ReleasePolicy.ValidDigest(request.archive_sha512, 128))
             return Result<ReleasePlan,string>.Failure("vcpkg.invalid_archive_digest");
 
         string packageName = try NativeRelease.Validate(request, token);
@@ -37,7 +37,7 @@ public Class VcpkgPublisher {
         files.Add(ReleaseFile("port-source.json", pin.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "update") {
+        if (request.action == ReleaseAction.Update) {
             steps.Add("Compare " + root + " with " + request.previous + ". Merge the new upstream version " +
                 "and reset port-version, preserving features, triplet constraints and patches.");
         } else {

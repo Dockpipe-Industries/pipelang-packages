@@ -12,8 +12,9 @@ public Class Entry {
     public static Result<void,string> Main(Array<string> args, CancellationToken token) {
         if (args.Length == 3) {
             var bytes = try File.ReadBytes(args.At(0), 262144, token);
-            var input = try ReleaseRequestJsonCodec.DecodeOwned(bytes,
+            var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes,
                 new JsonReadLimits { inputBytes = 262144 }, true, token);
+            var input = try ReleaseWire.Decode(document);
 
             string archive = try NuGetPublisher.Build(input, args.At(1), args.At(2), token);
             if (archive != input.name + "." + input.version + ".nupkg")
@@ -26,7 +27,7 @@ public Class Entry {
         selection.Add("Report.cs");
         selection.Add("Native.cs");
 
-        var request = ReleaseRequest(1, "nuget", "create", "DockPipe.TestPipe", "1.10.0", "",
+        var request = ReleaseRequest(1, Ecosystem.NuGet, ReleaseAction.Create, "DockPipe.TestPipe", "1.10.0", "",
             "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
             "/projects/sdk/csharp/TestPipe", "", "", "", "TestPipe", selection);
 
@@ -57,7 +58,7 @@ public Class Entry {
             target.files.Count != 2 || target.files.At(0) != "Report.cs")
             return Result<void,string>.Failure("wrong NuGet inputs");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = "1.9.0";
 
         var updated = try NuGetPublisher.Prepare(request, token);

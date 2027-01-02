@@ -16,7 +16,7 @@ and wheel installed before the build.
 var files = List<string>.Empty();
 files.Add("testpipe.py");
 files.Add("testpipe_native.py");
-var request = ReleaseRequest(1, "pypi", "create", "testpipe", "0.1.0", "",
+var request = ReleaseRequest(1, Ecosystem.PyPI, ReleaseAction.Create, "testpipe", "0.1.0", "",
     "https://github.com/Dockpipe-Industries/testpipe", "Report test results through TestPipe.",
     "Apache-2.0", source, "", "", "", "", files);
 var preview = try PyPIPublisher.Prepare(request, token);

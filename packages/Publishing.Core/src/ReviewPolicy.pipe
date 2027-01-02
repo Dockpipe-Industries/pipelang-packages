@@ -4,38 +4,38 @@ module Publishing.Core;
 /// <summary>Describe registry onboarding and authority without creating a live session.</summary>
 public Class ReviewPolicy {
     private static string Registration(ReleaseRequest request) {
-        if (request.action == "update")
+        if (request.action == ReleaseAction.Update)
             return "Check release rights and verify the previous version before proposing a new one.";
-        if (request.ecosystem == "composer")
+        if (request.ecosystem == Ecosystem.Composer)
             return "Submit the dedicated Git URL to Packagist and configure its update hook.";
-        if (request.ecosystem == "swiftpm")
+        if (request.ecosystem == Ecosystem.SwiftPM)
             return "Review the root Git package. Swift Package Index inclusion is a separate request.";
-        if (request.ecosystem == "go")
+        if (request.ecosystem == Ecosystem.Go)
             return "Establish the module path and release tag. The public proxy discovers the module.";
-        if (request.ecosystem == "maven")
+        if (request.ecosystem == Ecosystem.Maven)
             return "Verify namespace ownership in the Central Portal before the first deployment.";
-        if (request.ecosystem == "vcpkg" || request.ecosystem == "conan")
+        if (request.ecosystem == Ecosystem.Vcpkg || request.ecosystem == Ecosystem.Conan)
             return "Prepare a new upstream contribution for maintainer review.";
-        if (request.ecosystem == "cran")
+        if (request.ecosystem == Ecosystem.CRAN)
             return "Review CRAN policy, maintainer contact and incoming checks before manual submission.";
-        if (request.ecosystem == "pipelang")
+        if (request.ecosystem == Ecosystem.PipeLang)
             return "Confirm the publisher binding and registry trust with the registry administrator.";
 
         return "Confirm name availability and account ownership before the first approved upload.";
     }
 
-    private static string Authentication(string ecosystem) {
-        if (ecosystem == "composer")
+    private static string Authentication(Ecosystem ecosystem) {
+        if (ecosystem == Ecosystem.Composer)
             return "Git repository permissions and Packagist account";
-        if (ecosystem == "go" || ecosystem == "swiftpm")
+        if (ecosystem == Ecosystem.Go || ecosystem == Ecosystem.SwiftPM)
             return "Git release permission";
-        if (ecosystem == "conan" || ecosystem == "vcpkg")
+        if (ecosystem == Ecosystem.Conan || ecosystem == Ecosystem.Vcpkg)
             return "Upstream contributor account";
-        if (ecosystem == "cran")
+        if (ecosystem == Ecosystem.CRAN)
             return "Maintainer email confirmation";
-        if (ecosystem == "pipelang")
+        if (ecosystem == Ecosystem.PipeLang)
             return "Authorized publisher identity and signed release qualification";
-        if (ecosystem == "maven")
+        if (ecosystem == Ecosystem.Maven)
             return "Central Portal deployment identity and artifact signatures";
 
         return "Registry maintainer identity or a configured trusted publisher where supported";
@@ -58,8 +58,9 @@ public Class ReviewPolicy {
             return Result<RegistryReview,PublishingError>.Failure(PublishingError(request.ecosystem,
                 request.action, "publishing.incomplete_plan"));
 
-        var review = RegistryReview(1, request.ecosystem, request.name, request.version, request.previous,
-            request.action, plan.destination, request.repository, Registration(request),
+        var review = RegistryReview(1, ReleaseWire.EcosystemName(request.ecosystem), request.name,
+            request.version, request.previous, ReleaseWire.ActionName(request.action),
+            plan.destination, request.repository, Registration(request),
             Authentication(request.ecosystem), plan.authentication, false);
 
         return Result<RegistryReview,PublishingError>.Success(review);

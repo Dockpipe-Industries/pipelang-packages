@@ -96,7 +96,7 @@ public Class MavenPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "maven" || !Coordinate(request.scope, true) || !Coordinate(request.name, false))
+        if (request.ecosystem != Ecosystem.Maven || !Coordinate(request.scope, true) || !Coordinate(request.name, false))
             return Result<ReleasePlan,string>.Failure("maven.invalid_coordinates");
         if (!string.StartsWith(request.repository, "https://github.com/"))
             return Result<ReleasePlan,string>.Failure("maven.expected_github_repository");
@@ -123,7 +123,7 @@ public Class MavenPublisher {
         files.Add(ReleaseFile("pom.xml", Pom(request)));
 
         var steps = List<string>.Empty();
-        if (request.action == "create")
+        if (request.action == ReleaseAction.Create)
             steps.Add("Verify the namespace " + request.scope + " in Central Portal before claiming the coordinates.");
         else
             steps.Add("Verify the same group and artifact at " + request.previous + " and compare public APIs.");

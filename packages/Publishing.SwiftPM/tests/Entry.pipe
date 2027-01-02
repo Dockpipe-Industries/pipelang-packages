@@ -12,7 +12,7 @@ public Class Entry {
         files.Add("CTestPipe/shim.h");
         files.Add("TestPipe/Report.swift");
 
-        var request = ReleaseRequest(1, "swiftpm", "create", "TestPipe", "1.0.0", "",
+        var request = ReleaseRequest(1, Ecosystem.SwiftPM, ReleaseAction.Create, "TestPipe", "1.0.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "Testing SDK", "Apache-2.0",
             args.At(0), "", "", "", "", files);
 

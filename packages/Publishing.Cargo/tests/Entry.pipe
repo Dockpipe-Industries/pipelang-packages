@@ -10,7 +10,7 @@ public Class Entry {
     /// <param name="args">One empty fixture directory, optionally followed by TestPipe's Rust source.</param>
     /// <param name="token">Caller cancellation.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
-        var request = ReleaseRequest(1, "cargo", "create", "sample", "1.0.0", "",
+        var request = ReleaseRequest(1, Ecosystem.Cargo, ReleaseAction.Create, "sample", "1.0.0", "",
             "https://github.com/example/sample", "Sample SDK", "MIT", args.At(0),
             "", "", "", "", List<string>.Empty());
 
@@ -45,7 +45,7 @@ public Class Entry {
         if (renamed.files.At(0).content != expected)
             return Result<void,string>.Failure("rename changed library identity or policy");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = request.version;
         request.version = "1.1.0";
 
@@ -77,7 +77,7 @@ public Class Entry {
             return Result<void,string>.Failure("ambiguous publish policy accepted");
 
         if (args.Length == 2) {
-            var actual = ReleaseRequest(1, "cargo", "create", "testpipe-sdk", "1.0.0", "",
+            var actual = ReleaseRequest(1, Ecosystem.Cargo, ReleaseAction.Create, "testpipe-sdk", "1.0.0", "",
                 "https://github.com/Dockpipe-Industries/testpipe", "TestPipe reporting SDK", "Apache-2.0",
                 args.At(1), "", "", "", "testpipe", List<string>.Empty());
 

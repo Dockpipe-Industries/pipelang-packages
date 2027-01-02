@@ -82,10 +82,10 @@ public Class ReleasePolicy {
         int version = Version(request.version);
         if (version < 0)
             return Result<void,string>.Failure("publishing.invalid_version");
-        if (request.action == "create" && request.previous == "")
+        if (request.action == ReleaseAction.Create && request.previous == "")
             return Result<void,string>.Success();
 
-        if (request.action == "update") {
+        if (request.action == ReleaseAction.Update) {
             int previous = Version(request.previous);
             if (previous >= 0 && previous < version)
                 return Result<void,string>.Success();

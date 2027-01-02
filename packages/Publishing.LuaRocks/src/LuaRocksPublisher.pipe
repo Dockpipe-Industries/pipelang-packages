@@ -48,7 +48,7 @@ public Class LuaRocksPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "luarocks" || !ModuleName(request.name) || !Summary(request.description) ||
+        if (request.ecosystem != Ecosystem.LuaRocks || !ModuleName(request.name) || !Summary(request.description) ||
             request.archive_url != "" || request.archive_sha256 != "" || request.archive_sha512 != "")
             return Result<ReleasePlan,string>.Failure("luarocks.invalid_metadata");
 
@@ -92,7 +92,7 @@ public Class LuaRocksPublisher {
         files.Add(ReleaseFile(filename, spec));
 
         var steps = List<string>.Empty();
-        if (request.action == "update") {
+        if (request.action == ReleaseAction.Update) {
             steps.Add("Confirm LuaRocks ownership and compare with " + request.previous +
                 ". Keep existing rock revisions immutable.");
         } else {

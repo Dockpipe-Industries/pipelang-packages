@@ -13,7 +13,7 @@ public Class Entry {
         var files = List<string>.Empty();
         files.Add("testpipe.sh");
 
-        var request = ReleaseRequest(1, "bash", "create", "testpipe", "1.0.0", "",
+        var request = ReleaseRequest(1, Ecosystem.Bash, ReleaseAction.Create, "testpipe", "1.0.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "TestPipe reporting SDK", "Apache-2.0",
             args.At(0), "", "", "", "", files);
 
@@ -40,7 +40,7 @@ public Class Entry {
                 return Result<void,string>.Failure("nonempty workspace reused");
         }
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = request.version;
         request.version = "1.1.0";
 

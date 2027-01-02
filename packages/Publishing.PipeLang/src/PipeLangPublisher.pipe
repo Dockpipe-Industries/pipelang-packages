@@ -17,7 +17,7 @@ public Class PipeLangPublisher {
         try ReleasePolicy.Validate(request, token);
         string identity = request.name + "@" + request.version;
 
-        if (request.ecosystem != "pipelang" || !Format.Identity(identity) || !Format.Safe(request.scope))
+        if (request.ecosystem != Ecosystem.PipeLang || !Format.Identity(identity) || !Format.Safe(request.scope))
             return Result<ReleasePlan,string>.Failure("pipelang.invalid_identity");
         if (request.archive_sha256 != "" || request.archive_sha512 != "" || request.archive_url != "")
             return Result<ReleasePlan,string>.Failure("pipelang.unexpected_archive");
@@ -49,7 +49,7 @@ public Class PipeLangPublisher {
         files.Add(ReleaseFile("release.json", encoded.DecodeUtf8() + "\n"));
 
         var steps = List<string>.Empty();
-        if (request.action == "update")
+        if (request.action == ReleaseAction.Update)
             steps.Add("Compare the source and public API with " + request.previous + ".");
         else
             steps.Add("Check the new package identity and publisher ownership.");

@@ -39,7 +39,7 @@ public Class PubPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "pub" || request.scope != "" || !ValidName(request.name))
+        if (request.ecosystem != Ecosystem.Pub || request.scope != "" || !ValidName(request.name))
             return Result<ReleasePlan,string>.Failure("pub.invalid_identity");
 
         var environment = PubEnvironment(">=3.0.0 <4.0.0");
@@ -51,7 +51,7 @@ public Class PubPublisher {
         files.Add(ReleaseFile("pubspec.yaml", encoded.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "create")
+        if (request.action == ReleaseAction.Create)
             steps.Add("Check name availability on pub.dev and agree on the first uploader and publisher.");
         else
             steps.Add("Verify uploader rights and compare the API against " + request.previous + ".");

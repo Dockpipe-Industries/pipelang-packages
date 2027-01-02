@@ -13,7 +13,7 @@ public Class Entry {
         files.Add("Report.pipe");
         files.Add("Thermal.pipe");
 
-        return ReleaseRequest(1, "pipelang", "create", "TestPipe.Sdk", "0.1.0", "",
+        return ReleaseRequest(1, Ecosystem.PipeLang, ReleaseAction.Create, "TestPipe.Sdk", "0.1.0", "",
             "https://example.org/testpipe", "Thermal Ω", "Apache-2.0", "/fixture",
             "", "", "", "pipelang", files);
     }
@@ -43,7 +43,7 @@ public Class Entry {
             metadata.ReadmeText != plan.files.At(0).content || metadata.Package.Authors.At(0) != request.scope)
             return Result<void,string>.Failure("unexpected package metadata");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = "0.1.0";
 
         if (!PipeLangPublisher.Prepare(request, token).IsFailure)

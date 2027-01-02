@@ -25,29 +25,29 @@ public Class Distribution {
         CancellationToken token) {
         string searchPath = args.At(5);
 
-        if (request.ecosystem == "swiftpm")
+        if (request.ecosystem == Ecosystem.SwiftPM)
             return SwiftPublisher.Build(request, directory, searchPath, args.At(6), token);
-        if (request.ecosystem == "composer")
+        if (request.ecosystem == Ecosystem.Composer)
             return ComposerPublisher.Build(request, directory, searchPath, token);
 
-        if (request.ecosystem == "npm")
+        if (request.ecosystem == Ecosystem.Npm)
             return NpmPublisher.BuildFor(request, directory, searchPath, consumers, token);
-        if (request.ecosystem == "nuget")
+        if (request.ecosystem == Ecosystem.NuGet)
             return NuGetPublisher.Build(request, directory, searchPath, token);
 
-        if (request.ecosystem == "luarocks")
+        if (request.ecosystem == Ecosystem.LuaRocks)
             return LuaRocksPublisher.Build(request, directory, searchPath, token);
-        if (request.ecosystem == "rubygems")
+        if (request.ecosystem == Ecosystem.RubyGems)
             return RubyGemsPublisher.Build(request, directory, searchPath, token);
-        if (request.ecosystem == "pypi")
+        if (request.ecosystem == Ecosystem.PyPI)
             return PyPIPublisher.Build(request, directory, searchPath, token);
 
-        if (request.ecosystem == "bash")
+        if (request.ecosystem == Ecosystem.Bash)
             return BashPublisher.Build(request, directory, searchPath, token);
-        if (request.ecosystem == "cran")
+        if (request.ecosystem == Ecosystem.CRAN)
             return CRANPublisher.Build(request, directory, searchPath, token);
 
-        if (request.ecosystem == "pipelang") {
+        if (request.ecosystem == Ecosystem.PipeLang) {
             var created = try Host.Execute("mkdir", [directory + "/src"], token);
             try SdkTools.Stage(request.source, directory + "/src", request.files, token);
             try PipeLangPublisher.Pack(request, args.At(7), directory, token);
@@ -83,7 +83,8 @@ public Class Distribution {
         if (target.license.HasValue)
             license = target.license.Value;
 
-        var request = ReleaseRequest(1, target.kind, "create", target.name, version, "",
+        var ecosystem = try ReleaseWire.ParseEcosystem(target.kind);
+        var request = ReleaseRequest(1, ecosystem, ReleaseAction.Create, target.name, version, "",
             repository, description, license, source, "", "", "", scope, target.files);
         try ReleasePolicy.Validate(request, token);
 
@@ -133,7 +134,7 @@ public Class Distribution {
         string directory,
         CancellationToken token) {
         // Inspect npm's verified staging tree, never a second read of mutable inputs.
-        if (target.kind == "npm")
+        if (request.ecosystem == Ecosystem.Npm)
             request.source = "${directory}/stage";
 
         var plan = try Registry.Prepare(request, token);
@@ -141,7 +142,7 @@ public Class Distribution {
         bool isPrivate = false;
         string destination = plan.destination;
 
-        if (target.kind == "npm") {
+        if (request.ecosystem == Ecosystem.Npm) {
             if (!target.consumers.HasValue)
                 return Result<void,string>.Failure("npm.missing_consumers");
 
@@ -150,10 +151,11 @@ public Class Distribution {
             destination = "registry.npmjs.org";
         } else if (target.consumers.HasValue) {
             return Result<void,string>.Failure("publishing.unexpected_consumers");
-        } else if (target.kind == "nuget") {
+        } else if (request.ecosystem == Ecosystem.NuGet) {
             installs.Add("dotnet");
             destination = "nuget.org";
-        } else if (target.kind != "pipelang" && target.kind != "cran" && target.kind != "bash") {
+        } else if (request.ecosystem != Ecosystem.PipeLang && request.ecosystem != Ecosystem.CRAN &&
+            request.ecosystem != Ecosystem.Bash) {
             installs.Add(target.kind);
         }
 
@@ -174,7 +176,7 @@ public Class Distribution {
 
         if (target.publisher.HasValue) {
             bool matches = true;
-            if (target.kind == "npm")
+            if (request.ecosystem == Ecosystem.Npm)
                 matches = try NpmPublisher.RepositoryMatches(request, token);
 
             var assessment = Readiness.Assess(target.publisher.Value, target.kind, target.name,

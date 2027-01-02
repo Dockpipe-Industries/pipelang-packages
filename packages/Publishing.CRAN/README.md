@@ -14,7 +14,7 @@ list of absolute directories containing R and trusted system utilities.
 ```pipelang
 var files = List<string>.Empty();
 files.Add("testpipe.R");
-var request = ReleaseRequest(1, "cran", "create", "testpipe", "0.1.0", "",
+var request = ReleaseRequest(1, Ecosystem.CRAN, ReleaseAction.Create, "testpipe", "0.1.0", "",
     "https://github.com/Dockpipe-Industries/testpipe",
     "Collect test results and evidence with the TestPipe SDK.", "Apache-2.0",
     source, "", "", "", "testpipe_report", files);

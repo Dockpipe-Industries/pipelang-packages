@@ -45,7 +45,7 @@ public Class CRANPublisher {
     public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "cran" || !Identifier(request.name, false) || !Identifier(request.scope, true))
+        if (request.ecosystem != Ecosystem.CRAN || !Identifier(request.name, false) || !Identifier(request.scope, true))
             return Result<ReleasePlan,string>.Failure("cran.invalid_identity");
 
         string reserved = " if else repeat while function for in next break TRUE FALSE NULL Inf NaN NA " +
@@ -90,7 +90,7 @@ public Class CRANPublisher {
         files.Add(ReleaseFile("man/" + request.scope + ".Rd", help));
 
         var steps = List<string>.Empty();
-        if (request.action == "update")
+        if (request.action == ReleaseAction.Update)
             steps.Add("Review changes since " + request.previous + " and check reverse dependencies.");
         else
             steps.Add("Confirm package name availability and the right to distribute each selected file.");

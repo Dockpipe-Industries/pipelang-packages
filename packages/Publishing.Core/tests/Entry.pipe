@@ -5,7 +5,16 @@ import Publishing.Core;
 public Class Entry {
     /// <summary>Check version ordering and create versus update semantics.</summary>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
-        var request = ReleaseRequest(1, "swiftpm", "update", "Sample", "1.10.0", "1.9.0",
+        if (!ReleaseWire.ParseEcosystem("invalid").IsFailure ||
+            !ReleaseWire.ParseAction("delete").IsFailure)
+            return Result<void,string>.Failure("unknown release choice accepted");
+
+        var selected = try ReleaseWire.ParseEcosystem("swiftpm");
+        var action = try ReleaseWire.ParseAction("update");
+        if (ReleaseWire.EcosystemName(selected) != "swiftpm" || ReleaseWire.ActionName(action) != "update")
+            return Result<void,string>.Failure("release choice round trip changed");
+
+        var request = ReleaseRequest(1, Ecosystem.SwiftPM, ReleaseAction.Update, "Sample", "1.10.0", "1.9.0",
             "https://example.org/owner/repo", "Sample SDK", "MIT", "/sample",
             "", "", "", "", List<string>.Empty());
         try ReleasePolicy.Validate(request, token);
@@ -14,7 +23,7 @@ public Class Entry {
         if (ReleasePolicy.Validate(request, token).IsSuccess)
             return Result<void,string>.Failure("accepted existing release");
 
-        request.action = "create";
+        request.action = ReleaseAction.Create;
         request.previous = "";
 
         return ReleasePolicy.Validate(request, token);

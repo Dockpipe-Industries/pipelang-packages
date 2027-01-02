@@ -10,7 +10,7 @@ public Class Entry {
     /// <param name="token">Supply a cancelled token to exercise cancellation propagation.</param>
     public static Result<void,string> Main(Array<string> args, CancellationToken token) {
         var selection = List<string>.Empty();
-        var request = ReleaseRequest(1, "maven", "create", "testpipe", "1.10.0", "",
+        var request = ReleaseRequest(1, Ecosystem.Maven, ReleaseAction.Create, "testpipe", "1.10.0", "",
             "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
             "/projects/java", "", "", "", "com.dockpipe", selection);
 
@@ -34,7 +34,7 @@ public Class Entry {
             string.Utf8IndexOf(candidate.content, "scm:git:https://github.com/Example/Reports.git", 0) < 0)
             return Result<void,string>.Failure("incorrect Maven coordinates or XML escaping");
 
-        request.action = "update";
+        request.action = ReleaseAction.Update;
         request.previous = "1.9.0";
 
         var updated = try MavenPublisher.Prepare(request, token);

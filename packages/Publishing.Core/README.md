@@ -8,3 +8,9 @@ the operation and version transition. ReviewPolicy.Review combines the
 request and plan into a Result with a RegistryReview or PublishingError,
 including cancellation. These APIs describe prerequisites and never accept
 tokens or contact registries. See [the guide](../../docs/features/publishing.md).
+
+Use `Ecosystem` and `ReleaseAction` for standalone requests. Schema 1 keeps
+the original lowercase strings. Decode JSON into `ReleaseDocument` and pass
+it to `ReleaseWire.Decode` before invoking policy. Unknown values fail at
+this boundary. Existing source consumers of the development candidate must
+replace string constructor arguments with enum members.

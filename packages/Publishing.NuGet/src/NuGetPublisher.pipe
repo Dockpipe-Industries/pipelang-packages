@@ -21,7 +21,7 @@ public Class NuGetPublisher {
     /// <summary>Validate the request and return the project directory name for the manifest.</summary>
     public static Result<string,string> Validate(ReleaseRequest request, CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
-        if (request.ecosystem != "nuget" || !ValidId(request.name))
+        if (request.ecosystem != Ecosystem.NuGet || !ValidId(request.name))
             return Result<string,string>.Failure("nuget.invalid_identity");
 
         if (request.scope != "" && !ValidId(request.scope))
@@ -58,7 +58,7 @@ public Class NuGetPublisher {
         files.Add(ReleaseFile("sdk-release.json", encoded.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "create")
+        if (request.action == ReleaseAction.Create)
             steps.Add("Confirm NuGet ID availability, prefix ownership and the intended package owner.");
         else
             steps.Add("Verify ownership and compare the public assembly API with " + request.previous + ".");

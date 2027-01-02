@@ -60,7 +60,7 @@ public Class ComposerPublisher {
         var directory = try SdkSelection.Directory(request, token);
         var identity = Format.Fields(request.name, "/");
 
-        if (request.ecosystem != "composer" || identity.Count != 2 || !Component(identity.At(0), false) ||
+        if (request.ecosystem != Ecosystem.Composer || identity.Count != 2 || !Component(identity.At(0), false) ||
             !Component(identity.At(1), true) || !ValidNamespace(request.scope) || string.Utf8Length(request.name) > 96)
             return Result<ReleasePlan,string>.Failure("composer.invalid_identity");
 
@@ -85,7 +85,7 @@ public Class ComposerPublisher {
         files.Add(ReleaseFile("composer.json", manifest.DecodeUtf8()));
 
         var steps = List<string>.Empty();
-        if (request.action == "create")
+        if (request.action == ReleaseAction.Create)
             steps.Add("Confirm vendor ownership and submit the reviewed root Git repository to Packagist manually.");
         else
             steps.Add("Confirm the Packagist update hook and retain the immutable " + request.previous + " tag.");

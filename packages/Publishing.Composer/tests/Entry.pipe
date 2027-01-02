@@ -10,7 +10,7 @@ public Class Entry {
         files.Add("Report.php");
         files.Add("TestPipeException.php");
 
-        var request = ReleaseRequest(1, "composer", "update", "dockpipe/testpipe-sdk", "1.0.0", "0.9.0",
+        var request = ReleaseRequest(1, Ecosystem.Composer, ReleaseAction.Update, "dockpipe/testpipe-sdk", "1.0.0", "0.9.0",
             "https://github.com/Dockpipe-Industries/testpipe", "Testing SDK", "Apache-2.0",
             args.At(0), "", "", "", "TestPipe", files);
         request.name = "dockpipe/test..sdk";
