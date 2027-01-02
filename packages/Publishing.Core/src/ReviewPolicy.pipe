@@ -20,6 +20,7 @@ public Class ReviewPolicy {
             return "Review CRAN policy, maintainer contact and incoming checks before manual submission.";
         if (request.ecosystem == "pipelang")
             return "Confirm the publisher binding and registry trust with the registry administrator.";
+
         return "Confirm name availability and account ownership before the first approved upload.";
     }
 
@@ -36,6 +37,7 @@ public Class ReviewPolicy {
             return "Authorized publisher identity and signed release qualification";
         if (ecosystem == "maven")
             return "Central Portal deployment identity and artifact signatures";
+
         return "Registry maintainer identity or a configured trusted publisher where supported";
     }
 
@@ -47,9 +49,11 @@ public Class ReviewPolicy {
         if (admission.IsCancelled)
             return Result<RegistryReview,PublishingError>.Cancelled(PublishingError(request.ecosystem,
                 request.action, "publishing.cancelled"));
+
         if (!admission.IsSuccess)
             return Result<RegistryReview,PublishingError>.Failure(PublishingError(request.ecosystem,
                 request.action, admission.Error));
+
         if (plan.destination == "" || plan.authentication == "" || plan.steps.Count == 0)
             return Result<RegistryReview,PublishingError>.Failure(PublishingError(request.ecosystem,
                 request.action, "publishing.incomplete_plan"));
@@ -57,6 +61,7 @@ public Class ReviewPolicy {
         var review = RegistryReview(1, request.ecosystem, request.name, request.version, request.previous,
             request.action, plan.destination, request.repository, Registration(request),
             Authentication(request.ecosystem), plan.authentication, false);
+
         return Result<RegistryReview,PublishingError>.Success(review);
     }
 }

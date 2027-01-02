@@ -23,16 +23,19 @@ public Class SwiftPublisher {
     }
 
     /// <summary>Require explicit membership and preserve the package-relative SwiftPM layout.</summary>
-    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         var selected = try SdkSelection.Directory(request, token);
         string name = request.name;
+
         if (request.ecosystem != "swiftpm" || !Format.Safe(name) || string.Utf8IndexOf(name, ".", 0) >= 0 ||
             string.Utf8IndexOf(name, "-", 0) >= 0 || string.Utf8Length(name) > 80)
             return Result<ReleasePlan,string>.Failure("swiftpm.invalid_module");
 
         int required = 0;
         string system = "C" + name + "/";
+
         foreach (string path in request.files) {
             if (path == "Package.swift" || path == system + "module.modulemap" || path == system + "shim.h")
                 required = required + 1;
@@ -40,6 +43,7 @@ public Class SwiftPublisher {
                 string.Utf8IndexOf(path, ".swift", 0) != string.Utf8Length(path) - 6)
                 return Result<ReleasePlan,string>.Failure("swiftpm.invalid_member");
         }
+
         if (required != 3 || request.files.Count < 4)
             return Result<ReleasePlan,string>.Failure("swiftpm.missing_member");
 
@@ -48,14 +52,17 @@ public Class SwiftPublisher {
         // shape so a dry run cannot introduce a package plugin or remote fetch.
         if (bytes.DecodeUtf8() != Manifest(name))
             return Result<ReleasePlan,string>.Failure("swiftpm.unsupported_manifest");
+
         var files = List<ReleaseFile>.Empty();
         files.Add(ReleaseFile("Package.swift", bytes.DecodeUtf8()));
+
         var steps = List<string>.Empty();
         if (request.action == "create")
             steps.Add("Review a dedicated Git repository with Package.swift at the root. Request inclusion in Swift Package Index separately.");
         else
             steps.Add("Review the public API against " + request.previous + " and keep existing tags immutable.");
         steps.Add("Supply the native C headers and library separately. Verify the exact Git tag " + request.version + ".");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan(request.repository, "Git maintainer", files, steps));
     }
 
@@ -68,10 +75,12 @@ public Class SwiftPublisher {
         var plan = try Prepare(request, token);
         if (!string.StartsWith(prefix, "/"))
             return Result<string,string>.Failure("swiftpm.native_prefix_required");
+
         try GitCandidate.Setup(root, token);
         string name = request.name;
         string tree = root + "/tree";
         var directories = try Host.Execute("mkdir", ["--", tree + "/" + name, tree + "/C" + name], token);
+
         foreach (string path in request.files)
             try GitCandidate.Copy(request.source + "/" + path, tree + "/" + path, token);
 
@@ -81,18 +90,22 @@ public Class SwiftPublisher {
 
         string filename = name + "-" + request.version + ".bundle";
         try GitCandidate.Bundle(request, root, filename, searchPath, token);
+
         string client = root + "/client";
         string home = root + "/home";
         string manifest = "// swift-tools-version: 5.7\nimport PackageDescription\n" +
             "let package = Package(name: \"Smoke\", dependencies: [.package(url: \"file://" + root +
             "/candidate.git\", exact: \"" + request.version + "\")], targets: [.executableTarget(name: \"Smoke\", " +
             "dependencies: [.product(name: \"" + name + "\", package: \"candidate\")], path: \"Sources\")])\n";
+
         var sources = try Host.Execute("mkdir", ["--", client + "/Sources"], token);
         try File.WriteBytesAtomic(client + "/Package.swift", ByteBuffer.FromUtf8(manifest), 8192, token);
         try File.WriteBytesAtomic(client + "/Sources/main.swift", ByteBuffer.FromUtf8("import " + name + "\n"), 256, token);
+
         var build = try GitCandidate.Local(client, searchPath, home, ["swift", "build", "--disable-dependency-cache",
             "--config-path", ".config", "--security-path", ".security", "--jobs", "2",
             "-Xcc", "-I" + prefix + "/include", "-Xlinker", "-L" + prefix + "/lib"], token);
+
         var compared = try Host.Execute("cmp", [tree + "/Package.swift", client + "/.build/checkouts/candidate/Package.swift"], token);
         return Result<string,string>.Success(filename);
     }

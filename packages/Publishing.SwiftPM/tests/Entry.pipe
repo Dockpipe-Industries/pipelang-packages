@@ -11,12 +11,15 @@ public Class Entry {
         files.Add("CTestPipe/module.modulemap");
         files.Add("CTestPipe/shim.h");
         files.Add("TestPipe/Report.swift");
+
         var request = ReleaseRequest(1, "swiftpm", "create", "TestPipe", "1.0.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "Testing SDK", "Apache-2.0",
             args.At(0), "", "", "", "", files);
+
         var bundle = try SwiftPublisher.Build(request, args.At(1), args.At(2), args.At(3), token);
         if (bundle != "TestPipe-1.0.0.bundle")
             return Result<void,string>.Failure("swiftpm.bundle_missing");
+
         return Result<void,string>.Success();
     }
 }

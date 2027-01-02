@@ -9,15 +9,18 @@ public Class ConanPublisher {
     /// <param name="request">Selected shared CMake source, archive location and SHA-256.</param>
     /// <param name="token">Cancellation requested before or during input checks.</param>
     /// <returns>Two YAML documents and a human review sequence, failure or cancellation.</returns>
-    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         if (request.ecosystem != "conan" || !ReleasePolicy.ValidDigest(request.archive_sha256, 64))
             return Result<ReleasePlan,string>.Failure("conan.invalid_archive_digest");
+
         string packageName = try NativeRelease.Validate(request, token);
 
         string root = "recipes/" + request.name + "/";
         string suffix = "";
         var steps = List<string>.Empty();
+
         if (request.action == "update") {
             suffix = ".addition";
             steps.Add("Check the existing recipe at " + request.previous + ". Merge the two version entries " +
@@ -30,6 +33,7 @@ public Class ConanPublisher {
         string config = "versions:\n  \"" + request.version + "\":\n    folder: \"all\"\n";
         string data = "sources:\n  \"" + request.version + "\":\n    url: \"" + request.archive_url +
             "\"\n    sha256: \"" + request.archive_sha256 + "\"\n";
+
         var files = List<ReleaseFile>.Empty();
         files.Add(ReleaseFile(root + "config.yml" + suffix, config));
         files.Add(ReleaseFile(root + "all/conandata.yml" + suffix, data));
@@ -43,6 +47,7 @@ public Class ConanPublisher {
             request.version + " from the all directory with each supported profile.");
         steps.Add("Only after approval, propose the recipe in a draft ConanCenter Index pull request. " +
             "Verify the accepted version in a clean consumer after registry availability.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("https://github.com/conan-io/conan-center-index",
             "ConanCenter Index contributor and maintainer review", files, steps));
     }

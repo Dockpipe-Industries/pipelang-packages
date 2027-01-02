@@ -15,9 +15,11 @@ public Class CRANPublisher {
             int code = string.ByteAtOr(value, index, -1);
             bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
             bool digit = code >= 48 && code <= 57;
+
             if (!letter && (index == 0 || (!digit && code != 46 && !(functionName && code == 95))))
                 return false;
         }
+
         return true;
     }
 
@@ -32,6 +34,7 @@ public Class CRANPublisher {
             if (code < 32 || code == 127 || code == 37 || code == 92 || code == 123 || code == 125)
                 return false;
         }
+
         return true;
     }
 
@@ -44,8 +47,10 @@ public Class CRANPublisher {
         try ReleasePolicy.Validate(request, token);
         if (request.ecosystem != "cran" || !Identifier(request.name, false) || !Identifier(request.scope, true))
             return Result<ReleasePlan,string>.Failure("cran.invalid_identity");
+
         string reserved = " if else repeat while function for in next break TRUE FALSE NULL Inf NaN NA " +
             "NA_integer_ NA_real_ NA_complex_ NA_character_ ";
+
         if (string.Utf8IndexOf(reserved, " " + request.scope + " ", 0) >= 0)
             return Result<ReleasePlan,string>.Failure("cran.reserved_export");
         if (!Paragraph(request.description) || request.archive_sha256 != "" ||
@@ -69,13 +74,16 @@ public Class CRANPublisher {
         string description = request.description;
         if (string.ByteAtOr(description, string.Utf8Length(description) - 1, 0) != 46)
             description = description + ".";
+
         string title = "Software Development Kit for Local Applications";
         string fields = "Package: " + request.name + "\nType: Package\nTitle: " + title +
             "\nVersion: " + request.version + "\nAuthor: Local Candidate\n" +
             "Maintainer: Local Candidate <maintainer@example.invalid>\nDescription: " + description +
             "\nLicense: " + license + "\nEncoding: UTF-8\nURL: " + request.repository + "\n";
+
         string help = "\\name{" + request.scope + "}\n\\alias{" + request.scope + "}\n\\title{" + title +
             "}\n\\description{" + description + "}\n";
+
         var files = List<ReleaseFile>.Empty();
         files.Add(ReleaseFile("DESCRIPTION", fields));
         files.Add(ReleaseFile("NAMESPACE", "export(" + request.scope + ")\n"));
@@ -89,6 +97,7 @@ public Class CRANPublisher {
         steps.Add("Review the R sources from " + source + " and declare any external runtime requirements.");
         steps.Add("Replace the local contact, document arguments and examples, then run R CMD check --as-cran.");
         steps.Add("Review all diagnostics and CRAN policy before the maintainer uploads and confirms the submission.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("https://cran.r-project.org/submit.html",
             "Manual submission and maintainer email confirmation", files, steps));
     }
@@ -105,9 +114,11 @@ public Class CRANPublisher {
         CancellationToken token) {
         var plan = try Prepare(request, token);
         try SdkTools.Setup(root, request.source, searchPath, token);
+
         string tree = root + "/stage";
         string home = root + "/home";
         var created = try Host.Execute("mkdir", ["-m", "700", "--", tree + "/man", tree + "/R"], token);
+
         foreach (ReleaseFile file in plan.files)
             try File.WriteBytesAtomic(tree + "/" + file.path, ByteBuffer.FromUtf8(file.content), 65536, token);
         try SdkTools.Stage(request.source, tree + "/R", request.files, token);
@@ -116,9 +127,11 @@ public Class CRANPublisher {
         var built = try GitCandidate.Local(root, searchPath, home, ["R", "CMD", "build", "stage"], token);
         var checked = try GitCandidate.Local(root, searchPath, home,
             ["R", "CMD", "check", "--no-manual", archive], token);
+
         var log = try File.ReadBytes(root + "/" + request.name + ".Rcheck/00check.log", 1048576, token);
         if (string.Utf8IndexOf(log.DecodeUtf8(), "\nStatus: OK\n", 0) < 0)
             return Result<string,string>.Failure("cran.review_check_log");
+
         return Result<string,string>.Success(archive);
     }
 }

@@ -11,12 +11,15 @@ public Class Entry {
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         var files = List<string>.Empty();
         files.Add("testpipe.lua");
+
         var request = ReleaseRequest(1, "luarocks", "create", "testpipe", "1.0.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "TestPipe reporting SDK", "Apache-2.0",
             args.At(0), "", "", "", "sdk/lua", files);
+
         if (token.IsCancellationRequested) {
             if (!LuaRocksPublisher.Prepare(request, token).IsCancelled)
                 return Result<void,string>.Failure("publisher cancellation lost");
+
             return Result<void,string>.Cancelled("publishing.cancelled");
         }
 
@@ -24,6 +27,7 @@ public Class Entry {
         if (first.files.At(0).path != "testpipe-1.0.0-1.rockspec" ||
             string.Utf8IndexOf(first.files.At(0).content, "sdk/lua/testpipe.lua", 0) < 0)
             return Result<void,string>.Failure("incorrect Lua module mapping");
+
         if (args.Length == 3) {
             string filename = try LuaRocksPublisher.Build(request, args.At(1), args.At(2), token);
             if (filename != "testpipe-1.0.0-1.all.rock")
@@ -33,19 +37,25 @@ public Class Entry {
         request.action = "update";
         request.previous = request.version;
         request.version = "1.1.0";
+
         var update = try LuaRocksPublisher.Prepare(request, token);
         if (update.files.At(0).path != "testpipe-1.1.0-1.rockspec")
             return Result<void,string>.Failure("incorrect LuaRocks update");
+
         request.scope = "testpipe-1.1.0-1.rockspec/src";
         if (!LuaRocksPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("rockspec directory collision accepted");
+
         request.scope = "../outside";
         if (!LuaRocksPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("unsafe scope accepted");
+
         request.scope = "";
         request.description = "rejected\"\nmetadata";
+
         if (!LuaRocksPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("unsafe metadata accepted");
+
         return Result<void,string>.Success();
     }
 }

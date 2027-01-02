@@ -12,15 +12,19 @@ public Class GitCandidate {
 
         string tool = arguments.At(0);
         string action = arguments.At(1);
+
         if (tool == "git") {
             if (action == "-c")
                 return arguments.Length == 8 && arguments.At(5) == "commit";
+
             return action == "init" || action == "add" || action == "tag" ||
                 action == "bundle" || action == "clone";
         }
+
         if (tool == "npm")
             return arguments.Length > 5 && action == "pkg" && arguments.At(2) == "delete" &&
                 arguments.At(3) == "optionalDependencies" && arguments.At(4) == "--offline" && arguments.At(5) == "--ignore-scripts";
+
         if (tool == "tar")
             return action == "--owner=0" || action == "-tzf" || action == "--no-same-owner";
         if (tool == "bash")
@@ -32,14 +36,17 @@ public Class GitCandidate {
         if (tool == "R")
             return action == "CMD" && arguments.Length > 2 &&
                 (arguments.At(2) == "build" || arguments.At(2) == "check");
+
         if (tool == "gem")
             return action == "build" || (action == "install" && arguments.Length > 2 && arguments.At(2) == "--local");
         if (tool == "python3")
             return arguments.Length > 8 && action == "-I" && arguments.At(3) == "pip" &&
                 (arguments.At(7) == "wheel" || arguments.At(7) == "install");
+
         if (tool == "luarocks")
             return arguments.Length > 4 && action == "--lua-version=5.4" &&
                 (arguments.At(3) == "lint" || arguments.At(4) == "make" || arguments.At(4) == "install");
+
         return tool == "cmp" || tool == "mv" || tool == "mkdir" || tool == "luac5.4";
     }
 
@@ -51,13 +58,16 @@ public Class GitCandidate {
         CancellationToken token) {
         if (!Supported(arguments))
             return Result<string,string>.Failure("publishing.unsupported_command");
+
         Array<string> environment = ["-i", "PATH=" + searchPath, "HOME=" + home,
             "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0", "COMPOSER_HOME=" + home + "/composer", "COMPOSER_NO_INTERACTION=1",
             "XDG_CACHE_HOME=" + home + "/cache", "LC_ALL=C.UTF-8"];
+
         var command = Array<string>.Create(environment.Length + arguments.Length, "");
         for (int index = 0; index < environment.Length; index = index + 1)
             command.Set(index, environment.At(index));
+
         for (int index = 0; index < arguments.Length; index = index + 1)
             command.Set(environment.Length + index, arguments.At(index));
 
@@ -67,14 +77,18 @@ public Class GitCandidate {
         if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 ||
             process.cleanupError != 0 || process.stdoutTruncated || process.stderrTruncated)
             return Result<string,string>.Failure("publishing.consumer_failed " + arguments.At(0) + " " + arguments.At(1));
+
         return Result<string,string>.Success(process.stdout.DecodeUtf8());
     }
 
     /// <summary>Stage only leaf files from the reviewed directory, without following links.</summary>
-    public static Result<void,string> Copy(string source, string destination, CancellationToken token) {
+    public static Result<void,string> Copy(string source,
+        string destination,
+        CancellationToken token) {
         var system = new SystemProjectFiles();
         var parent = try system.ResolveDirectory(source, token);
         var bytes = try File.ReadBytes(parent, 1048576, token);
+
         return File.WriteBytesAtomic(destination, bytes, 1048576, token);
     }
 
@@ -93,15 +107,18 @@ public Class GitCandidate {
         try ReleasePolicy.Validate(request, token);
         if (!Format.Safe(filename))
             return Result<void,string>.Failure("publishing.invalid_filename");
+
         string tree = root + "/tree";
         string home = root + "/home";
         var initialized = try Local(tree, path, home, ["git", "init", "--template=", "--initial-branch=main"], token);
         var staged = try Local(tree, path, home, ["git", "add", "--", "."], token);
         var committed = try Local(tree, path, home, ["git", "-c", "user.name=SDK dry run", "-c", "user.email=local@example.invalid",
             "commit", "-m", "Local SDK candidate"], token);
+
         var tagged = try Local(tree, path, home, ["git", "tag", request.version], token);
         var bundled = try Local(tree, path, home, ["git", "bundle", "create", root + "/" + filename,
             "HEAD", "refs/heads/main", "refs/tags/" + request.version], token);
+
         var restored = try Local(root, path, home, ["git", "clone", "--bare", filename, "candidate.git"], token);
         return Result<void,string>.Success();
     }

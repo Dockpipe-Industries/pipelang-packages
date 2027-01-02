@@ -15,13 +15,17 @@ public Class NpmArchives {
         string created = try Host.Execute("mkdir", ["--", directory], token);
         string output = try SdkTools.Run(directory, searchPath, root + "/home",
             ["npm", "pack", "--offline", "--ignore-scripts", "--silent", source], token);
+
         var lines = Format.Fields(output, "\n");
         if (lines.Count != 2 || lines.At(1) != "" || !Format.Safe(lines.At(0)))
             return Result<string,string>.Failure("npm.unexpected_pack_output");
+
         string name = lines.At(0);
         int size = string.Utf8Length(name);
+
         if (size <= 4 || string.Utf8Slice(name, size - 4, 4) != ".tgz")
             return Result<string,string>.Failure("npm.invalid_archive");
+
         return Result<string,string>.Success(name);
     }
 
@@ -32,10 +36,12 @@ public Class NpmArchives {
         CancellationToken token) {
         string metadata = try Host.Execute("cmp", ["--", root + "/stage/package.json",
             installed + "/package.json"], token);
+
         foreach (string file in files) {
             string equal = try Host.Execute("cmp", ["--", root + "/stage/" + file,
                 installed + "/" + file], token);
         }
+
         return Result<void,string>.Success();
     }
 
@@ -46,12 +52,15 @@ public Class NpmArchives {
         CancellationToken token) {
         string listing = try Host.Execute("tar", ["-tzf", archive], token);
         var lines = Format.Fields(listing, "\n");
+
         if (lines.Count != files.Count + 2 || string.Utf8IndexOf("\n" + listing, "\npackage/package.json\n", 0) < 0)
             return Result<void,string>.Failure("npm.wrong_inventory");
+
         foreach (string file in files) {
             if (string.Utf8IndexOf("\n" + listing, "\npackage/" + file + "\n", 0) < 0)
                 return Result<void,string>.Failure("npm.missing_file");
         }
+
         string verbose = try Host.Execute("tar", ["-tvzf", archive], token);
         foreach (string row in Format.Fields(verbose, "\n")) {
             if (row != "" && !string.StartsWith(row, "-"))
@@ -61,6 +70,7 @@ public Class NpmArchives {
         string created = try Host.Execute("mkdir", ["--", root + "/check"], token);
         string unpacked = try Host.Execute("tar", ["-xzf", archive, "--no-same-owner",
             "--no-same-permissions", "-C", root + "/check"], token);
+
         return Compare(root, root + "/check/package", files, token);
     }
 
@@ -73,6 +83,7 @@ public Class NpmArchives {
         CancellationToken token) {
         var direct = Dictionary<string,string>.Empty();
         var classic = Dictionary<string,string>.Empty();
+
         if (!metadata.dependencies.HasValue)
             return Result<NpmReferences,string>.Success(NpmReferences(direct, classic));
 
@@ -87,6 +98,7 @@ public Class NpmArchives {
             if (yarn && dependency.optionalDependencies.HasValue) {
                 string extracted = try Host.Execute("tar", ["-xzf", directory + "/" + file, "--no-same-owner",
                     "--no-same-permissions", "-C", directory], token);
+
                 string copy = directory + "/package";
                 string changed = try GitCandidate.Local(copy, searchPath, root + "/home",
                     ["npm", "pkg", "delete", "optionalDependencies", "--offline", "--ignore-scripts",
@@ -95,8 +107,10 @@ public Class NpmArchives {
                 relative = relative + "-trimmed";
                 file = try Pack(root, searchPath, root + "/" + relative, copy, token);
             }
+
             classic.Add(entry.Key, "file:../" + relative + "/" + file);
         }
+
         return Result<NpmReferences,string>.Success(NpmReferences(direct, classic));
     }
 }

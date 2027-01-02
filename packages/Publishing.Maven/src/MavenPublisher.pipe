@@ -12,10 +12,12 @@ public Class MavenPublisher {
 
         bool first = true;
         bool dotted = false;
+
         for (int index = 0; index < size; index = index + 1) {
             int code = string.ByteAtOr(value, index, -1);
             bool letter = code >= 97 && code <= 122;
             bool digit = code >= 48 && code <= 57;
+
             if (first && !letter && (group || !digit))
                 return false;
             if (!letter && !digit && code != 46 && (group || code != 45))
@@ -33,9 +35,11 @@ public Class MavenPublisher {
         int size = string.Utf8Length(value);
         int start = 0;
         string output = "";
+
         for (int index = 0; index < size; index = index + 1) {
             int code = string.ByteAtOr(value, index, -1);
             string escape = "";
+
             if (code == 38)
                 escape = "&amp;";
             else if (code == 60)
@@ -48,6 +52,7 @@ public Class MavenPublisher {
                 start = index + 1;
             }
         }
+
         return output + string.Utf8Slice(value, start, size - start);
     }
 
@@ -76,6 +81,7 @@ public Class MavenPublisher {
             "      <name>" + Text(owner) + "</name>\n" +
             "      <url>https://github.com/" + Text(owner) + "</url>\n" +
             "    </developer>\n  </developers>\n";
+
         return document + "  <scm>\n" +
             "    <connection>scm:git:" + cloneUrl + "</connection>\n" +
             "    <developerConnection>scm:git:" + cloneUrl + "</developerConnection>\n" +
@@ -87,29 +93,35 @@ public Class MavenPublisher {
     /// <param name="request">Release metadata with the groupId in scope and the artifactId in name.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>A local plan, a validation error, or cancellation.</returns>
-    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         if (request.ecosystem != "maven" || !Coordinate(request.scope, true) || !Coordinate(request.name, false))
             return Result<ReleasePlan,string>.Failure("maven.invalid_coordinates");
         if (!string.StartsWith(request.repository, "https://github.com/"))
             return Result<ReleasePlan,string>.Failure("maven.expected_github_repository");
+
         int ownerEnd = string.Utf8IndexOf(request.repository, "/", string.Utf8Length("https://github.com/"));
         if (ownerEnd < 0 ||
             string.Utf8IndexOf(request.repository, "/", ownerEnd + 1) >= 0)
             return Result<ReleasePlan,string>.Failure("maven.expected_github_repository");
+
         for (int index = 0; index < string.Utf8Length(request.description); index = index + 1) {
             int code = string.ByteAtOr(request.description, index, -1);
             if (code == 239 && string.ByteAtOr(request.description, index + 1, -1) == 191 &&
                 string.ByteAtOr(request.description, index + 2, -1) >= 190)
                 return Result<ReleasePlan,string>.Failure("maven.invalid_xml");
+
             if (code < 32 && code != 9 && code != 10 && code != 13)
                 return Result<ReleasePlan,string>.Failure("maven.invalid_xml");
         }
+
         if (string.Utf8IndexOf(request.description, "$", 0) >= 0)
             return Result<ReleasePlan,string>.Failure("maven.interpolated_description");
 
         var files = List<ReleaseFile>.Empty();
         files.Add(ReleaseFile("pom.xml", Pom(request)));
+
         var steps = List<string>.Empty();
         if (request.action == "create")
             steps.Add("Verify the namespace " + request.scope + " in Central Portal before claiming the coordinates.");
@@ -117,6 +129,7 @@ public Class MavenPublisher {
             steps.Add("Verify the same group and artifact at " + request.previous + " and compare public APIs.");
         steps.Add("Review the repository owner as developer. Merge the POM into a clean build and run mvn -o verify with a prepared cache.");
         steps.Add("Inspect the POM, binary, sources, Javadoc, checksums and signatures before requesting Central review.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("https://central.sonatype.com",
             "Authorized Central Portal user for the verified namespace", files, steps));
     }

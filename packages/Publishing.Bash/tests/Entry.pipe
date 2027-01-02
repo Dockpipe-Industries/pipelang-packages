@@ -12,12 +12,15 @@ public Class Entry {
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         var files = List<string>.Empty();
         files.Add("testpipe.sh");
+
         var request = ReleaseRequest(1, "bash", "create", "testpipe", "1.0.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "TestPipe reporting SDK", "Apache-2.0",
             args.At(0), "", "", "", "", files);
+
         if (token.IsCancellationRequested) {
             if (!BashPublisher.Prepare(request, token).IsCancelled)
                 return Result<void,string>.Failure("Bash cancellation lost");
+
             return Result<void,string>.Cancelled("publishing.cancelled");
         }
 
@@ -25,8 +28,10 @@ public Class Entry {
         var limits = new JsonReadLimits { inputBytes = 4096 };
         var initial = try BashReleaseJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(first.files.At(0).content),
             limits, true, token);
+
         if (initial.Archive != "testpipe-bash-1.0.0.tar.gz" || initial.Script != "testpipe.sh")
             return Result<void,string>.Failure("wrong initial Bash archive");
+
         if (args.Length == 3) {
             string archive = try BashPublisher.Build(request, args.At(1), args.At(2), token);
             if (archive != initial.Archive)
@@ -38,18 +43,24 @@ public Class Entry {
         request.action = "update";
         request.previous = request.version;
         request.version = "1.1.0";
+
         var next = try BashPublisher.Prepare(request, token);
         var update = try BashReleaseJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(next.files.At(0).content),
             limits, true, token);
+
         if (update.Archive != "testpipe-bash-1.1.0.tar.gz")
             return Result<void,string>.Failure("incorrect Bash update");
+
         request.name = "../unsafe";
         if (!BashPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("unsafe Bash name accepted");
+
         request.name = "testpipe";
         request.files.Add("example.sh");
+
         if (!BashPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("extra archive member accepted");
+
         return Result<void,string>.Success();
     }
 }

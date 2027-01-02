@@ -22,7 +22,8 @@ import Publishing.Vcpkg;
 /// <summary>Route only explicitly supported local preparations.</summary>
 public Class Registry {
     /// <summary>Return typed metadata and human actions without authenticating or uploading.</summary>
-    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
         if (request.ecosystem == "bash")
             return BashPublisher.Prepare(request, token);
         if (request.ecosystem == "cran")
@@ -55,6 +56,7 @@ public Class Registry {
             return SwiftPublisher.Prepare(request, token);
         if (request.ecosystem == "vcpkg")
             return VcpkgPublisher.Prepare(request, token);
+
         return Result<ReleasePlan,string>.Failure("publishing.unsupported_ecosystem");
     }
 }

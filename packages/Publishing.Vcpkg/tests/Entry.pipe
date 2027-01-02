@@ -15,9 +15,11 @@ public Class Entry {
         var request = ReleaseRequest(1, "vcpkg", "create", "sample", "1.0.0", "",
             "https://github.com/example/sample", "Sample SDK", "MIT", root, "", half + half,
             "https://example.org/sample-1.0.0.tar.gz", "Sample::sample_sdk", List<string>.Empty());
+
         if (token.IsCancellationRequested) {
             if (!VcpkgPublisher.Prepare(request, token).IsCancelled)
                 return Result<void,string>.Failure("publisher cancellation lost");
+
             return Result<void,string>.Cancelled("publishing.cancelled");
         }
 
@@ -31,6 +33,7 @@ public Class Entry {
         var limits = new JsonReadLimits { inputBytes = 16384 };
         var port = try PortManifestJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(first.files.At(0).content),
             limits, true, token);
+
         if (first.files.At(0).path != "ports/sample/vcpkg.json" || port.name != "sample" ||
             port.version != "1.0.0" || port.dependencies.Count != 2 || !port.dependencies.At(0).host)
             return Result<void,string>.Failure("invalid port manifest");
@@ -39,18 +42,24 @@ public Class Entry {
         request.previous = "1.0.0";
         request.version = "1.1.0";
         request.archive_url = "https://example.org/sample-1.1.0.tar.gz";
+
         var next = try VcpkgPublisher.Prepare(request, token);
         var pin = try PortSourceJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(next.files.At(2).content),
             limits, true, token);
+
         if (pin.previous != "1.0.0" || pin.sha512 != request.archive_sha512 || pin.url != request.archive_url)
             return Result<void,string>.Failure("invalid archive identity");
+
         request.scope = "Other::sample_sdk";
         if (!VcpkgPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("wrong CMake identity accepted");
+
         request.scope = "Sample::sample_sdk";
         request.archive_sha512 = half;
+
         if (!VcpkgPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("truncated digest accepted");
+
         return Result<void,string>.Success();
     }
 }

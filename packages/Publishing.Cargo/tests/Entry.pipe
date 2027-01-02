@@ -13,11 +13,14 @@ public Class Entry {
         var request = ReleaseRequest(1, "cargo", "create", "sample", "1.0.0", "",
             "https://github.com/example/sample", "Sample SDK", "MIT", args.At(0),
             "", "", "", "", List<string>.Empty());
+
         if (token.IsCancellationRequested) {
             if (!CargoPublisher.Prepare(request, token).IsCancelled)
                 return Result<void,string>.Failure("publisher cancellation lost");
+
             return Result<void,string>.Cancelled("publishing.cancelled");
         }
+
         string original = "[package]\nname = \"sample\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\npublish = false\n";
         string path = request.source + "/Cargo.toml";
         try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(original), 1024, token);
@@ -29,22 +32,27 @@ public Class Entry {
         request.name = "sample-sdk";
         if (!CargoPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("implicit rename accepted");
+
         request.scope = "wrong";
         if (!CargoPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("stale source identity accepted");
+
         request.scope = "sample";
         var renamed = try CargoPublisher.Prepare(request, token);
         string expected = "[package]\nname = \"sample-sdk\"\nversion = \"1.0.0\"\n" +
             "license = \"MIT\"\npublish = false\n\n[lib]\nname = \"sample\"\n";
+
         if (renamed.files.At(0).content != expected)
             return Result<void,string>.Failure("rename changed library identity or policy");
 
         request.action = "update";
         request.previous = request.version;
         request.version = "1.1.0";
+
         var next = try CargoPublisher.Prepare(request, token);
         var review = try CrateReviewJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(next.files.At(1).content),
             new JsonReadLimits { inputBytes = 4096 }, true, token);
+
         if (review.LibraryName != "sample" || review.SourceName != "sample" || review.Name != "sample-sdk" ||
             !review.PublishBlocked || review.SourceVersion != "1.0.0" || review.Version != "1.1.0" ||
             string.Utf8IndexOf(next.files.At(0).content, "version = \"1.1.0\"", 0) < 0 ||
@@ -54,23 +62,30 @@ public Class Entry {
         var unchanged = try File.ReadBytes(path, 1024, token);
         if (unchanged.DecodeUtf8() != original)
             return Result<void,string>.Failure("modified input manifest");
+
         string open = "[package]\nname = \"sample\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n";
         try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(open), 1024, token);
+
         if (!CargoPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("rename without explicit publish block accepted");
+
         request.name = "sample";
         request.scope = "";
         try File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(original + "publish = true\n"), 1024, token);
+
         if (!CargoPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("ambiguous publish policy accepted");
+
         if (args.Length == 2) {
             var actual = ReleaseRequest(1, "cargo", "create", "testpipe-sdk", "1.0.0", "",
                 "https://github.com/Dockpipe-Industries/testpipe", "TestPipe reporting SDK", "Apache-2.0",
                 args.At(1), "", "", "", "testpipe", List<string>.Empty());
+
             var proposal = try CargoPublisher.Prepare(actual, token);
             try File.WriteBytesAtomic(args.At(0) + "/candidate.toml",
                 ByteBuffer.FromUtf8(proposal.files.At(0).content), 65536, token);
         }
+
         return Result<void,string>.Success();
     }
 }

@@ -14,34 +14,43 @@ public Class Entry {
             var bytes = try File.ReadBytes(args.At(0), 262144, token);
             var input = try ReleaseRequestJsonCodec.DecodeOwned(bytes,
                 new JsonReadLimits { inputBytes = 262144 }, true, token);
+
             string archive = try NuGetPublisher.Build(input, args.At(1), args.At(2), token);
             if (archive != input.name + "." + input.version + ".nupkg")
                 return Result<void,string>.Failure("wrong candidate filename");
+
             return Result<void,string>.Success();
         }
 
         var selection = List<string>.Empty();
         selection.Add("Report.cs");
         selection.Add("Native.cs");
+
         var request = ReleaseRequest(1, "nuget", "create", "DockPipe.TestPipe", "1.10.0", "",
             "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
             "/projects/sdk/csharp/TestPipe", "", "", "", "TestPipe", selection);
+
         if (token.IsCancellationRequested) {
             if (!NuGetPublisher.Prepare(request, token).IsCancelled)
                 return Result<void,string>.Failure("cancellation lost");
+
             return Result<void,string>.Success();
         }
 
         var created = try NuGetPublisher.Prepare(request, token);
         if (created.files.Count != 1 || created.steps.Count == 0 || created.authentication == "")
             return Result<void,string>.Failure("incomplete release plan");
+
         var candidate = created.files.At(0);
         if (candidate.path != "sdk-release.json")
             return Result<void,string>.Failure("unexpected metadata file");
+
         var manifest = try NuGetManifestJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(candidate.content),
             new JsonReadLimits { inputBytes = 262144 }, true, token);
+
         if (manifest.schema != 1 || manifest.version != "1.10.0" || manifest.targets.Count != 1)
             return Result<void,string>.Failure("invalid NuGet manifest");
+
         var target = manifest.targets.At(0);
         if (target.name != "DockPipe.TestPipe" || target.kind != "nuget" || target.source != "TestPipe" ||
             !target.scope.HasValue || target.scope.Value != "TestPipe" ||
@@ -50,35 +59,45 @@ public Class Entry {
 
         request.action = "update";
         request.previous = "1.9.0";
+
         var updated = try NuGetPublisher.Prepare(request, token);
         if (string.Utf8IndexOf(updated.steps.At(0), request.previous, 0) < 0)
             return Result<void,string>.Failure("missing previous version");
+
         request.previous = request.version;
         if (!NuGetPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("version reuse accepted");
 
         request.previous = "1.9.0";
         request.name = "bad/name";
+
         if (!NuGetPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("invalid package name accepted");
+
         request.name = "Another.Package";
         request.scope = "../escape";
+
         if (!NuGetPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("unsafe assembly override accepted");
+
         request.scope = "";
         var fallback = try NuGetPublisher.Prepare(request, token);
         var defaults = try NuGetManifestJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(fallback.files.At(0).content),
             new JsonReadLimits { inputBytes = 262144 }, true, token);
+
         if (defaults.targets.At(0).scope.HasValue)
             return Result<void,string>.Failure("unexpected default assembly override");
 
         request.files.Add("report.cs");
         if (!NuGetPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("case collision accepted");
+
         request.files = List<string>.Empty();
         request.files.Add("src/Other.cs");
+
         if (!NuGetPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("nested source accepted");
+
         return Result<void,string>.Success();
     }
 }

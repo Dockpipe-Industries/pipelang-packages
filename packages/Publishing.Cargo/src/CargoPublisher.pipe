@@ -15,9 +15,11 @@ public Class CargoPublisher {
             int code = string.ByteAtOr(value, index, -1);
             bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
             bool digit = code >= 48 && code <= 57;
+
             if (!letter && (index == 0 || (!digit && code != 45 && code != 95)))
                 return false;
         }
+
         return true;
     }
 
@@ -29,6 +31,7 @@ public Class CargoPublisher {
                 character = "_";
             library = library + character;
         }
+
         return library;
     }
 
@@ -51,35 +54,44 @@ public Class CargoPublisher {
         string sourceVersion = "";
         bool blocked = false;
         int start = 10;
+
         while (start < string.Utf8Length(manifest)) {
             int end = string.Utf8IndexOf(manifest, "\n", start);
             if (end < 0)
                 end = string.Utf8Length(manifest);
+
             string line = string.Utf8Slice(manifest, start, end - start);
             start = end + 1;
+
             if (line != "") {
                 int separator = string.Utf8IndexOf(line, " = ", 0);
                 if (separator <= 0)
                     return Result<CrateReview,string>.Failure("cargo.unsupported_manifest");
+
                 string key = string.Utf8Slice(line, 0, separator);
                 if (!AllowedField(key) || string.Utf8IndexOf(seen, "\n" + key + "\n", 0) >= 0)
                     return Result<CrateReview,string>.Failure("cargo.unsupported_field");
+
                 seen = seen + key + "\n";
                 string value = string.Utf8Slice(line, separator + 3, string.Utf8Length(line) - separator - 3);
+
                 if (key == "publish") {
                     if (value != "true" && value != "false")
                         return Result<CrateReview,string>.Failure("cargo.unsupported_publish_policy");
+
                     blocked = value == "false";
                 } else {
                     int size = string.Utf8Length(value);
                     if (size < 2 || !string.StartsWith(value, "\"") ||
                         string.Utf8IndexOf(value, "\"", 1) != size - 1 || string.Utf8IndexOf(value, "\\", 0) >= 0)
                         return Result<CrateReview,string>.Failure("cargo.unsupported_string");
+
                     string text = string.Utf8Slice(value, 1, size - 2);
                     if ((key == "name" && text != sourceName) ||
                         (key == "license" && text != request.license) ||
                         (key == "repository" && text != request.repository))
                         return Result<CrateReview,string>.Failure("cargo.identity_mismatch");
+
                     if (key == "version")
                         sourceVersion = text;
                 }
@@ -89,17 +101,23 @@ public Class CargoPublisher {
         if (string.Utf8IndexOf(seen, "\nname\n", 0) < 0 || string.Utf8IndexOf(seen, "\nlicense\n", 0) < 0 ||
             sourceVersion == "" || (sourceVersion != request.version && sourceVersion != request.previous))
             return Result<CrateReview,string>.Failure("cargo.incomplete_or_stale_manifest");
+
         if (request.scope != "" && !blocked)
             return Result<CrateReview,string>.Failure("cargo.rename_requires_publish_false");
+
         return Result<CrateReview,string>.Success(CrateReview(request.name, sourceName,
             LibraryName(sourceName), request.version, sourceVersion, request.previous, blocked));
     }
 
     /// <summary>Replace the unique simple string field already validated by Inspect.</summary>
-    private static string ProposeField(string manifest, string field, string original, string proposed) {
+    private static string ProposeField(string manifest,
+        string field,
+        string original,
+        string proposed) {
         string prefix = "\n" + field + " = \"";
         int begin = string.Utf8IndexOf(manifest, prefix, 0) + string.Utf8Length(prefix);
         int end = begin + string.Utf8Length(original);
+
         return string.Utf8Slice(manifest, 0, begin) + proposed +
             string.Utf8Slice(manifest, end, string.Utf8Length(manifest) - end);
     }
@@ -108,7 +126,8 @@ public Class CargoPublisher {
     /// <param name="request">Selected crate source and release identity.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>A review plan, an input failure or cancellation.</returns>
-    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         if (request.ecosystem != "cargo" || request.files.Count != 0 || !CrateName(request.name) ||
             request.archive_url != "" || request.archive_sha256 != "" || request.archive_sha512 != "" ||
@@ -119,6 +138,7 @@ public Class CargoPublisher {
         string source = bytes.DecodeUtf8();
         var review = try Inspect(request, source);
         string manifest = ProposeField(source, "version", review.SourceVersion, request.version);
+
         if (request.scope != "") {
             manifest = ProposeField(manifest, "name", review.SourceName, request.name);
             manifest = manifest + "\n[lib]\nname = \"" + review.LibraryName + "\"\n";
@@ -128,12 +148,14 @@ public Class CargoPublisher {
         var files = List<ReleaseFile>.Empty();
         files.Add(ReleaseFile("Cargo.toml", manifest));
         files.Add(ReleaseFile("crate-review.json", encoded.DecodeUtf8()));
+
         var steps = List<string>.Empty();
         if (request.action == "update") {
             steps.Add("Verify crate ownership and compare public APIs against " + request.previous + ".");
         } else {
             steps.Add("Check crates.io name availability and verify the maintainer account.");
         }
+
         if (review.PublishBlocked)
             steps.Add("STOP before release. Keep publish = false unless a separate policy change is approved.");
         if (request.scope != "")
@@ -143,6 +165,7 @@ public Class CargoPublisher {
         steps.Add("With native prerequisites, run cargo test --locked, cargo package --list and cargo package --locked.");
         steps.Add("Test the extracted crate. Only after policy clearance and approval, have its owner submit " +
             request.name + " " + request.version + " and verify it from a clean consumer.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("https://crates.io",
             "Authorized crates.io owner or trusted publisher", files, steps));
     }

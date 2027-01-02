@@ -10,10 +10,13 @@ public Class Entry {
             "", "", "", "", List<string>.Empty());
         try ReleasePolicy.Validate(request, token);
         request.previous = "1.10.0";
+
         if (ReleasePolicy.Validate(request, token).IsSuccess)
             return Result<void,string>.Failure("accepted existing release");
+
         request.action = "create";
         request.previous = "";
+
         return ReleasePolicy.Validate(request, token);
     }
 }

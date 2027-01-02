@@ -24,33 +24,41 @@ public Class Distribution {
         List<string> consumers,
         CancellationToken token) {
         string searchPath = args.At(5);
+
         if (request.ecosystem == "swiftpm")
             return SwiftPublisher.Build(request, directory, searchPath, args.At(6), token);
         if (request.ecosystem == "composer")
             return ComposerPublisher.Build(request, directory, searchPath, token);
+
         if (request.ecosystem == "npm")
             return NpmPublisher.BuildFor(request, directory, searchPath, consumers, token);
         if (request.ecosystem == "nuget")
             return NuGetPublisher.Build(request, directory, searchPath, token);
+
         if (request.ecosystem == "luarocks")
             return LuaRocksPublisher.Build(request, directory, searchPath, token);
         if (request.ecosystem == "rubygems")
             return RubyGemsPublisher.Build(request, directory, searchPath, token);
         if (request.ecosystem == "pypi")
             return PyPIPublisher.Build(request, directory, searchPath, token);
+
         if (request.ecosystem == "bash")
             return BashPublisher.Build(request, directory, searchPath, token);
         if (request.ecosystem == "cran")
             return CRANPublisher.Build(request, directory, searchPath, token);
+
         if (request.ecosystem == "pipelang") {
             var created = try Host.Execute("mkdir", [directory + "/src"], token);
             try SdkTools.Stage(request.source, directory + "/src", request.files, token);
             try PipeLangPublisher.Pack(request, args.At(7), directory, token);
+
             string archive = request.name + "-" + request.version + ".tar.gz";
             var archived = try Host.ExecuteAt("tar", "/usr/bin/tar", directory,
                 ["-czf", archive, "src", "README.md", "pipelang.json", "release", "library.json", "release.json", "pipelang.lock.json"], token);
+
             return Result<string,string>.Success(archive);
         }
+
         return Result<string,string>.Failure("publishing.unsupported_build");
     }
 
@@ -60,11 +68,14 @@ public Class Distribution {
         CancellationToken token) {
         string source = try Entry.Select(root, target.source, token);
         string scope = "";
+
         if (target.scope.HasValue)
             scope = target.scope.Value;
+
         string repository = "https://example.invalid/local";
         string description = "Local SDK candidate";
         string license = "proprietary";
+
         if (target.repository.HasValue)
             repository = target.repository.Value;
         if (target.description.HasValue)
@@ -75,6 +86,7 @@ public Class Distribution {
         var request = ReleaseRequest(1, target.kind, "create", target.name, version, "",
             repository, description, license, source, "", "", "", scope, target.files);
         try ReleasePolicy.Validate(request, token);
+
         return Result<ReleaseRequest,string>.Success(request);
     }
 
@@ -82,27 +94,36 @@ public Class Distribution {
     public static Result<void,string> Worker(Array<string> args, CancellationToken token) {
         var input = try File.ReadBytes(args.At(3), 262144, token);
         var release = try ReleaseManifestJsonCodec.DecodeOwned(input, new JsonReadLimits { inputBytes = 262144 }, true, token);
+
         if (release.schema != 1 || release.targets.Count < 1 || release.targets.Count > 16)
             return Result<void,string>.Failure("publishing.expected_one_target");
+
         int index = 0;
         while (index < release.targets.Count && string.FromInt(index) != args.At(1))
             index = index + 1;
+
         if (index == release.targets.Count)
             return Result<void,string>.Failure("publishing.invalid_target_index");
+
         var target = release.targets.At(index);
         if (args.At(0) == "select-one") {
             var selected = List<ReleaseTarget>.Empty();
             selected.Add(target);
+
             var envelope = ReleaseManifest(1, release.version, selected);
             var output = try ReleaseManifestJsonCodec.EncodeOwned(envelope, 262144, false, token);
+
             return File.WriteBytesAtomic(args.At(4) + ".json", output, 262144, token);
         }
+
         var request = try Request(target, release.version, args.At(2), token);
         if (args.At(0) == "inspect-one")
             return Receipt(request, target, args.At(4), token);
+
         var consumers = List<string>.Empty();
         if (target.consumers.HasValue)
             consumers = target.consumers.Value;
+
         var filename = try BuildOne(request, args.At(4), args, consumers, token);
         return File.WriteBytesAtomic(args.At(4) + "/artifact.txt", ByteBuffer.FromUtf8(filename), 256, token);
     }
@@ -114,13 +135,16 @@ public Class Distribution {
         // Inspect npm's verified staging tree, never a second read of mutable inputs.
         if (target.kind == "npm")
             request.source = "${directory}/stage";
+
         var plan = try Registry.Prepare(request, token);
         var installs = List<string>.Empty();
         bool isPrivate = false;
         string destination = plan.destination;
+
         if (target.kind == "npm") {
             if (!target.consumers.HasValue)
                 return Result<void,string>.Failure("npm.missing_consumers");
+
             installs = target.consumers.Value;
             isPrivate = try NpmPublisher.IsPrivate(request, token);
             destination = "registry.npmjs.org";
@@ -135,28 +159,36 @@ public Class Distribution {
 
         var filenameBytes = try File.ReadBytes(directory + "/artifact.txt", 256, token);
         string filename = filenameBytes.DecodeUtf8();
+
         if (!Format.Safe(filename))
             return Result<void,string>.Failure("publishing.invalid_filename");
+
         string archive = directory + "/" + filename;
         string digest = try Host.Digest(archive, token);
         string size = try Host.Execute("stat", ["--printf=%s", "--", archive], token);
         int length = 0;
+
         for (int index = 0; index < string.Utf8Length(size); index = index + 1)
             length = length * 10 + string.ByteAtOr(size, index, -1) - 48;
         string? readiness = null;
+
         if (target.publisher.HasValue) {
             bool matches = true;
             if (target.kind == "npm")
                 matches = try NpmPublisher.RepositoryMatches(request, token);
+
             var assessment = Readiness.Assess(target.publisher.Value, target.kind, target.name,
                 request.repository, isPrivate, matches);
+
             string review = filename + ".readiness.json";
             var policy = try PublisherAssessmentJsonCodec.EncodeOwned(assessment, 8192, false, token);
             try File.WriteBytesAtomic(directory + "/" + review, policy, 8192, token);
             readiness = review;
         }
+
         var artifact = Candidate(target.kind, target.name, destination, filename, length, digest,
             installs, isPrivate, readiness);
+
         var encoded = try CandidateJsonCodec.EncodeOwned(artifact, 8192, false, token);
         return File.WriteBytesAtomic(directory + "/receipt.json", encoded, 8192, token);
     }
@@ -170,17 +202,21 @@ public Class Distribution {
         string input = workspace + "/inputs.json";
         string selection = string.FromInt(ordinal);
         Array<string> operations = ["select-one", "build-one", "inspect-one"];
+
         foreach (string operation in operations) {
             Array<string> child = [operation, selection, args.At(2), input, directory,
                 args.At(5), args.At(6), args.At(7), args.At(8)];
+
             var process = Process.Run(args.At(8), child, workspace, 600000, 4096, 4096, token);
             if (process.outcome == ProcessOutcome.Cancelled || token.IsCancellationRequested)
                 return Result<Candidate,string>.Cancelled("publishing.cancelled");
             if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 || process.cleanupError != 0)
                 return Result<Candidate,string>.Failure("publishing.target_failed " + target.kind + " " + operation + " " + process.stderr.DecodeUtf8());
+
             input = directory + ".json";
             selection = "0";
         }
+
         var receipt = try File.ReadBytes(directory + "/receipt.json", 8192, token);
         return CandidateJsonCodec.DecodeOwned(receipt, new JsonReadLimits { inputBytes = 8192 }, true, token);
     }
@@ -193,35 +229,45 @@ public Class Distribution {
         CancellationToken token) {
         if (release.schema != 1 || release.targets.Count == 0 || release.targets.Count > 16)
             return Result<void,string>.Failure("publishing.invalid_release");
+
         var artifacts = List<Candidate>.Empty();
         var seen = Dictionary<string,string>.Empty();
+
         foreach (ReleaseTarget target in release.targets) {
             string key = target.kind + "/" + Format.Fold(target.name);
             if (seen.ContainsKey(key))
                 return Result<void,string>.Failure("publishing.duplicate_target");
+
             seen.Add(key, target.name);
             string directory = try Workspace.CreateDirectory(workspace, "target" + string.FromInt(artifacts.Count), token);
             var candidate = try Isolated(target, artifacts.Count, workspace, directory, args, token);
+
             if (candidate.name != target.name || candidate.kind != target.kind || string.Utf8IndexOf(candidate.filename, "/", 0) >= 0)
                 return Result<void,string>.Failure("publishing.wrong_artifact");
+
             string source = directory + "/" + candidate.filename;
             string folder = "target${artifacts.Count}";
             string destination = "${bundle}/${folder}";
             var system = new SystemProjectFiles();
             try system.EnsureDirectory(destination, token);
+
             var copied = try Host.Execute("ln", ["--", source, "${destination}/${candidate.filename}"], token);
             if (candidate.readiness.HasValue) {
                 string review = candidate.filename + ".readiness.json";
                 if (candidate.readiness.Value != review)
                     return Result<void,string>.Failure("publishing.wrong_review");
+
                 var linked = try Host.Execute("ln", ["--", "${directory}/${review}", "${destination}/${review}"], token);
                 candidate.readiness = "${folder}/${review}";
             }
+
             candidate.filename = "${folder}/${candidate.filename}";
             artifacts.Add(candidate);
         }
+
         var report = DryRunReport(1, "dry-run", false, release.version, artifacts);
         var encoded = try DryRunReportJsonCodec.EncodeOwned(report, 262144, false, token);
+
         return File.WriteBytesAtomic(bundle + "/report.json", encoded, 262144, token);
     }
 }

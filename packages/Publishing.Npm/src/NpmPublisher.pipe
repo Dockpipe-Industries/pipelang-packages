@@ -10,14 +10,17 @@ public Class NpmPublisher {
         int size = string.Utf8Length(text);
         if (size == 0)
             return false;
+
         for (int index = 0; index < size; index = index + 1) {
             int code = string.ByteAtOr(text, index, -1);
             bool letter = code >= 97 && code <= 122;
             bool digit = code >= 48 && code <= 57;
             bool symbol = index > 0 && (code == 95 || code == 45 || code == 46);
+
             if (!letter && !digit && !symbol)
                 return false;
         }
+
         return true;
     }
 
@@ -32,6 +35,7 @@ public Class NpmPublisher {
         int separator = string.Utf8IndexOf(name, "/", 0);
         if (separator < 2 || separator == size - 1)
             return false;
+
         return ValidPart(string.Utf8Slice(name, 1, separator - 1)) &&
             ValidPart(string.Utf8Slice(name, separator + 1, size - separator - 1));
     }
@@ -44,6 +48,7 @@ public Class NpmPublisher {
 
         string source = try SdkSelection.Directory(request, token);
         bool javascript = false;
+
         foreach (string path in request.files) {
             int size = string.Utf8Length(path);
             if (!string.StartsWith(path, "dist/") || size < 9)
@@ -53,6 +58,7 @@ public Class NpmPublisher {
             else if (string.Utf8Slice(path, size - 5, 5) != ".d.ts")
                 return Result<string,string>.Failure("npm.invalid_extension");
         }
+
         if (!javascript)
             return Result<string,string>.Failure("npm.missing_javascript");
 
@@ -63,14 +69,17 @@ public Class NpmPublisher {
     /// <param name="request">npm identity including any scope, version and explicit dist files.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>A local candidate plan, a validation or encoding error, or cancellation.</returns>
-    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request, CancellationToken token) {
+    public static Result<ReleasePlan,string> Prepare(ReleaseRequest request,
+        CancellationToken token) {
         string source = try Validate(request, token);
         var consumers = List<string>.Empty();
         consumers.Add("npm");
         consumers.Add("yarn");
         consumers.Add("pnpm");
+
         var targets = List<NpmTarget>.Empty();
         targets.Add(NpmTarget("npm", request.name, source, request.files, consumers));
+
         var manifest = NpmManifest(1, request.version, targets);
         var encoded = try NpmManifestJsonCodec.EncodeOwned(manifest, 262144, false, token);
         var files = List<ReleaseFile>.Empty();
@@ -84,6 +93,7 @@ public Class NpmPublisher {
         steps.Add("Check package.json identity, version and ESM exports. Never submit a private candidate.");
         steps.Add("Build dist in a reviewed copy. Place sdk-release.json beside " + source + "/ for the optional sdk-publish dry-run.");
         steps.Add("Test the same local .tgz using npm, Yarn Classic and pnpm. Review all install receipts and runtime dependencies.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("https://registry.npmjs.org",
             "Authorized npm maintainer or organization member with package access", files, steps));
     }
@@ -102,6 +112,7 @@ public Class NpmPublisher {
         consumers.Add("npm");
         consumers.Add("yarn");
         consumers.Add("pnpm");
+
         return BuildFor(request, directory, searchPath, consumers, token);
     }
 
@@ -123,9 +134,11 @@ public Class NpmPublisher {
     /// <param name="request">Package selection with the expected HTTPS repository URL.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>False for missing or mismatched metadata. Input and file errors propagate.</returns>
-    public static Result<bool,string> RepositoryMatches(ReleaseRequest request, CancellationToken token) {
+    public static Result<bool,string> RepositoryMatches(ReleaseRequest request,
+        CancellationToken token) {
         string source = try Validate(request, token);
         var bytes = try NpmInputs.Package(request.source, token);
+
         return NpmInputs.CheckRepository(bytes, request.repository, token);
     }
 

@@ -13,6 +13,7 @@ public Class RubyGemsPublisher {
             if (code < 32 || code == 39 || code == 92 || code == 127)
                 return false;
         }
+
         return true;
     }
 
@@ -30,6 +31,7 @@ public Class RubyGemsPublisher {
 
         string source = try SdkSelection.Directory(request, token);
         string entries = "";
+
         foreach (string file in request.files) {
             int length = string.Utf8Length(file);
             if (length <= 3 || !Format.Safe(file) || string.Utf8Slice(file, length - 3, 3) != ".rb")
@@ -48,6 +50,7 @@ public Class RubyGemsPublisher {
             "  spec.authors = ['Local Candidate']\n" +
             "  spec.files = [" + entries + "]\n" +
             "  spec.require_paths = ['lib']\nend\n";
+
         var files = List<ReleaseFile>.Empty();
         files.Add(ReleaseFile(request.name + ".gemspec", gemspec));
 
@@ -59,6 +62,7 @@ public Class RubyGemsPublisher {
         steps.Add("Review the files selected from " + source + " and replace the candidate author.");
         steps.Add("Declare runtime dependencies and verify the installed gem with the required native libraries.");
         steps.Add("Keep the local gem unpublished. The owner must approve any future submission and verify it.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("https://rubygems.org",
             "Authorized RubyGems owner or trusted publisher", files, steps));
     }
@@ -75,6 +79,7 @@ public Class RubyGemsPublisher {
         CancellationToken token) {
         var plan = try Prepare(request, token);
         try SdkTools.Setup(root, request.source, searchPath, token);
+
         string stage = root + "/stage";
         string home = root + "/home";
         string client = root + "/client";
@@ -82,19 +87,23 @@ public Class RubyGemsPublisher {
         string archive = identity + ".gem";
         var directories = try Host.Execute("mkdir", ["-m", "700", "--", stage + "/lib", client], token);
         try SdkTools.Stage(request.source, stage + "/lib", request.files, token);
+
         var specification = plan.files.At(0);
         try File.WriteBytesAtomic(stage + "/" + specification.path,
             ByteBuffer.FromUtf8(specification.content), 65536, token);
 
         var built = try GitCandidate.Local(stage, searchPath, home,
             ["gem", "build", specification.path, "--norc", "--output", root + "/" + archive], token);
+
         var installed = try GitCandidate.Local(root, searchPath, home,
             ["gem", "install", "--local", "--norc", "--no-document", "--install-dir", client,
                 root + "/" + archive], token);
+
         foreach (string file in request.files) {
             string received = client + "/gems/" + identity + "/lib/" + file;
             var compared = try Host.Execute("cmp", ["--", stage + "/lib/" + file, received], token);
         }
+
         return Result<string,string>.Success(archive);
     }
 }

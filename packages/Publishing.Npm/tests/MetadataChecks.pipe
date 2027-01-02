@@ -7,16 +7,20 @@ import Publishing.Npm;
 
 /// <summary>Exercise package.json admission with independent parser input and no registry.</summary>
 public Class MetadataChecks {
-    private static Result<void,string> Check(ReleaseRequest request, bool repositories, CancellationToken token) {
+    private static Result<void,string> Check(ReleaseRequest request,
+        bool repositories,
+        CancellationToken token) {
         string path = request.source + "/package.json";
         // Explicit parser fixtures cover duplicate keys and unsupported or mis-typed fields.
         string prefix = "{\"name\":\"@dockpipe/testpipe\",\"version\":\"1.10.0\"," +
             "\"type\":\"module\",\"exports\":{\"import\":\"./dist/index.js\"},";
+
         if (repositories)
             return CheckRepositories(request, path, prefix, token);
 
         try Host.Write(path, prefix + "\"private\":true}", token);
         bool privatePackage = try NpmPublisher.IsPrivate(request, token);
+
         if (!privatePackage)
             return Result<void,string>.Failure("private visibility lost");
 
@@ -28,11 +32,13 @@ public Class MetadataChecks {
             "\"dependencies\":{\"example\":\"latest\"}",
             "\"dependencies\":{\"example\":\"https://example.org/pkg\"}"
         ];
+
         foreach (string field in invalid) {
             try Host.Write(path, prefix + field + "}", token);
             if (!NpmPublisher.IsPrivate(request, token).IsFailure)
                 return Result<void,string>.Failure("accepted invalid package.json");
         }
+
         return Result<void,string>.Success();
     }
 
@@ -42,25 +48,30 @@ public Class MetadataChecks {
         CancellationToken token) {
         try Host.Write(path, prefix + "\"private\":true}", token);
         bool missing = try NpmPublisher.RepositoryMatches(request, token);
+
         if (missing)
             return Result<void,string>.Failure("accepted missing repository");
 
         string privateInput = prefix + "\"private\":true,\"repository\":";
         try Host.Write(path, privateInput + "\"https://github.com/Example/Reports\"}", token);
+
         bool shorthand = try NpmPublisher.RepositoryMatches(request, token);
         if (!shorthand)
             return Result<void,string>.Failure("rejected matching HTTPS URL");
 
         try Host.Write(path, privateInput +
             "{\"type\":\"git\",\"url\":\"git+https://github.com/Example/Reports.git\"}}", token);
+
         bool standard = try NpmPublisher.RepositoryMatches(request, token);
         var aligned = try NpmInputs.Read(request, token);
+
         if (!standard || !aligned.repository.HasValue || !aligned.privatePackage.Value)
             return Result<void,string>.Failure("matching repository or privacy lost");
 
         try Host.Write(path, privateInput + "\"https://github.com/Example/Reports-other\"}", token);
         bool wrong = try NpmPublisher.RepositoryMatches(request, token);
         var local = try NpmInputs.Read(request, token);
+
         if (wrong || local.repository.HasValue || !local.privatePackage.Value)
             return Result<void,string>.Failure("mismatch changed privacy or claimed alignment");
 
@@ -75,6 +86,7 @@ public Class MetadataChecks {
         string workspace = try Workspace.Create(parent, token);
         var result = Result<void,string>.Failure("not started");
         var cleanup = Result<void,string>.Failure("workspace cleanup failed");
+
         try {
             var fixture = request;
             fixture.source = workspace;
@@ -82,8 +94,10 @@ public Class MetadataChecks {
         } finally {
             cleanup = Workspace.Dispose(workspace);
         }
+
         if (!result.IsSuccess)
             return result;
+
         return cleanup;
     }
 }

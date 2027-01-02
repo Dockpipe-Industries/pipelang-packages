@@ -12,6 +12,7 @@ public Class ReleasePolicy {
         int size = string.Utf8Length(repository);
         if (size >= 4 && string.Utf8Slice(repository, size - 4, 4) == ".git")
             return repository;
+
         return repository + ".git";
     }
 
@@ -33,10 +34,12 @@ public Class ReleasePolicy {
         var parts = Format.Fields(value, "/");
         if (parts.Count < 4 || string.Utf8IndexOf(parts.At(2), ".", 0) < 1)
             return false;
+
         for (int index = 2; index < parts.Count; index = index + 1) {
             if (!Format.Safe(parts.At(index)))
                 return false;
         }
+
         return true;
     }
 
@@ -56,10 +59,13 @@ public Class ReleasePolicy {
                 int digit = string.ByteAtOr(part, index, -1) - 48;
                 if (digit < 0 || digit > 9)
                     return -1;
+
                 component = component * 10 + digit;
             }
+
             result = result * 1000000 + component;
         }
+
         return result;
     }
 
@@ -78,11 +84,13 @@ public Class ReleasePolicy {
             return Result<void,string>.Failure("publishing.invalid_version");
         if (request.action == "create" && request.previous == "")
             return Result<void,string>.Success();
+
         if (request.action == "update") {
             int previous = Version(request.previous);
             if (previous >= 0 && previous < version)
                 return Result<void,string>.Success();
         }
+
         return Result<void,string>.Failure("publishing.invalid_transition");
     }
 }

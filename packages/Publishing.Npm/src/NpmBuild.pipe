@@ -10,9 +10,11 @@ public Class NpmBuild {
     private static bool ValidClients(List<string> consumers) {
         if (consumers.Count == 0 || consumers.Count > 3)
             return false;
+
         bool npm = false;
         bool yarn = false;
         bool pnpm = false;
+
         foreach (string client in consumers) {
             if (client == "npm" && !npm)
                 npm = true;
@@ -23,6 +25,7 @@ public Class NpmBuild {
             else
                 return false;
         }
+
         return npm;
     }
 
@@ -37,12 +40,14 @@ public Class NpmBuild {
         string created = try Host.Execute("mkdir", ["--", directory], token);
         var dependencies = Dictionary<string,string>.Empty();
         dependencies.Add(request.name, "file:../candidate/" + file);
+
         foreach (KeyValuePair<string,string> entry in archives)
             dependencies.Add(entry.Key, entry.Value);
 
         var settings = NpmClient(true, dependencies, null, null);
         Array<string> arguments = ["npm", "install", "--offline", "--ignore-scripts", "--no-audit",
             "--no-fund", "--no-package-lock", "--omit=optional"];
+
         if (client == "yarn") {
             settings.resolutions = archives;
             arguments = ["yarn", "install", "--offline", "--ignore-scripts", "--non-interactive",
@@ -52,8 +57,10 @@ public Class NpmBuild {
             arguments = ["pnpm", "install", "--offline", "--ignore-scripts", "--no-optional",
                 "--store-dir", root + "/pnpm-store"];
         }
+
         var encoded = try NpmClientJsonCodec.EncodeOwned(settings, 65536, false, token);
         try File.WriteBytesAtomic(directory + "/package.json", encoded, 65536, token);
+
         string installed = try SdkTools.Run(directory, searchPath, root + "/home", arguments, token);
         return NpmArchives.Compare(root, directory + "/node_modules/" + request.name, request.files, token);
     }
@@ -71,10 +78,12 @@ public Class NpmBuild {
 
         var metadata = try NpmInputs.Read(request, token);
         try SdkTools.Setup(directory, request.source, searchPath, token);
+
         string stage = directory + "/stage";
         var encoded = try NpmPackageJsonCodec.EncodeOwned(metadata, 262144, false, token);
         try File.WriteBytesAtomic(stage + "/package.json", encoded, 262144, token);
         try SdkTools.Stage(request.source, stage, request.files, token);
+
         string file = try NpmArchives.Pack(directory, searchPath, directory + "/candidate", stage, token);
         string archive = directory + "/candidate/" + file;
         try NpmArchives.Check(directory, archive, request.files, token);
@@ -84,14 +93,23 @@ public Class NpmBuild {
             if (manager == "yarn")
                 yarn = true;
         }
+
         var references = try NpmArchives.Dependencies(directory, searchPath, request.source,
             metadata, yarn, token);
+
         foreach (string client in consumers) {
             if (client == "yarn")
-                try Install(request, directory, searchPath, file, client, references.classic, token);
+                try Install(request,
+                    directory,
+                    searchPath,
+                    file,
+                    client,
+                    references.classic,
+                    token);
             else
                 try Install(request, directory, searchPath, file, client, references.direct, token);
         }
+
         string promoted = try Host.Execute("mv", ["-T", "--", archive, directory + "/" + file], token);
         return Result<string,string>.Success(file);
     }

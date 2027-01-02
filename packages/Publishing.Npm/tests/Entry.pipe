@@ -14,8 +14,10 @@ public Class Entry {
             var bytes = try File.ReadBytes(args.At(0), 262144, token);
             var input = try ReleaseRequestJsonCodec.DecodeOwned(bytes,
                 new JsonReadLimits { inputBytes = 262144 }, true, token);
+
             bool privatePackage = try NpmPublisher.IsPrivate(input, token);
             string archive = "";
+
             if (args.Length == 4) {
                 var subset = List<string>.Empty();
                 subset.Add(args.At(3));
@@ -23,25 +25,31 @@ public Class Entry {
             } else {
                 archive = try NpmPublisher.Build(input, args.At(1), args.At(2), token);
             }
+
             var manifestBytes = try File.ReadBytes(args.At(1) + "/stage/package.json", 262144, token);
             var staged = try NpmPackageJsonCodec.DecodeOwned(manifestBytes,
                 new JsonReadLimits { inputBytes = 262144 }, true, token);
+
             if (privatePackage != (staged.privatePackage.HasValue && staged.privatePackage.Value))
                 return Result<void,string>.Failure("package visibility changed");
             if (archive == "")
                 return Result<void,string>.Failure("missing candidate");
+
             return Result<void,string>.Success();
         }
 
         var selection = List<string>.Empty();
         selection.Add("dist/index.js");
         selection.Add("dist/index.d.ts");
+
         var request = ReleaseRequest(1, "npm", "create", "@dockpipe/testpipe", "1.10.0", "",
             "https://github.com/Example/Reports", "SDK for Ω & <results>", "MIT",
             "/projects/typescript", "", "", "", "", selection);
+
         if (token.IsCancellationRequested) {
             if (!NpmPublisher.Prepare(request, token).IsCancelled)
                 return Result<void,string>.Failure("cancellation lost");
+
             return Result<void,string>.Success();
         }
 
@@ -52,11 +60,14 @@ public Class Entry {
 
         var clients = List<string>.Empty();
         clients.Add("yarn");
+
         var missing = NpmPublisher.BuildFor(request, "", "", clients, token);
         if (!missing.IsFailure || missing.Error != "npm.invalid_clients")
             return Result<void,string>.Failure("accepted missing npm");
+
         clients.Add("npm");
         clients.Add("npm");
+
         var duplicate = NpmPublisher.BuildFor(request, "", "", clients, token);
         if (!duplicate.IsFailure || duplicate.Error != "npm.invalid_clients")
             return Result<void,string>.Failure("accepted duplicate client");
@@ -64,13 +75,17 @@ public Class Entry {
         var created = try NpmPublisher.Prepare(request, token);
         if (created.files.Count != 1 || created.steps.Count == 0 || created.authentication == "")
             return Result<void,string>.Failure("incomplete release plan");
+
         var candidate = created.files.At(0);
         if (candidate.path != "sdk-release.json")
             return Result<void,string>.Failure("unexpected metadata file");
+
         var manifest = try NpmManifestJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(candidate.content),
             new JsonReadLimits { inputBytes = 262144 }, true, token);
+
         if (manifest.schema != 1 || manifest.version != "1.10.0" || manifest.targets.Count != 1)
             return Result<void,string>.Failure("invalid npm manifest");
+
         var target = manifest.targets.At(0);
         if (target.name != request.name || target.kind != "npm" || target.source != "typescript" ||
             target.files.Count != 2 || target.files.At(1) != "dist/index.d.ts" ||
@@ -80,25 +95,33 @@ public Class Entry {
 
         request.action = "update";
         request.previous = "1.9.0";
+
         var updated = try NpmPublisher.Prepare(request, token);
         if (string.Utf8IndexOf(updated.steps.At(0), request.previous, 0) < 0)
             return Result<void,string>.Failure("missing previous version");
+
         request.previous = request.version;
         if (!NpmPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("version reuse accepted");
 
         request.previous = "1.9.0";
         request.name = "bad/name";
+
         if (!NpmPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("invalid package name accepted");
+
         request.name = "@dockpipe/testpipe";
         request.files.Add("dist/../outside.js");
+
         if (!NpmPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("path traversal accepted");
+
         request.files = List<string>.Empty();
         request.files.Add("dist/index.d.ts");
+
         if (!NpmPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("missing JavaScript accepted");
+
         return Result<void,string>.Success();
     }
 }

@@ -16,6 +16,7 @@ public Class PipeLangPublisher {
         CancellationToken token) {
         try ReleasePolicy.Validate(request, token);
         string identity = request.name + "@" + request.version;
+
         if (request.ecosystem != "pipelang" || !Format.Identity(identity) || !Format.Safe(request.scope))
             return Result<ReleasePlan,string>.Failure("pipelang.invalid_identity");
         if (request.archive_sha256 != "" || request.archive_sha512 != "" || request.archive_url != "")
@@ -23,16 +24,20 @@ public Class PipeLangPublisher {
 
         string source = try SdkSelection.Directory(request, token);
         var tree = new SourceTree();
+
         foreach (string path in request.files) {
             if (token.IsCancellationRequested)
                 return Result<ReleasePlan,string>.Cancelled("pipelang.cancelled");
+
             try tree.Add(path);
         }
 
         var authors = List<string>.Empty();
         authors.Add(request.scope);
+
         var metadata = PackageMetadata(request.name, request.version, request.description, authors,
             request.license, request.repository, request.repository, List<string>.Empty(), "README.md");
+
         if (!ReleaseMetadata.Valid(metadata, identity))
             return Result<ReleasePlan,string>.Failure("pipelang.invalid_metadata");
 
@@ -51,6 +56,7 @@ public Class PipeLangPublisher {
         steps.Add("Stage the selected files from " + source + " under src in a fresh private project.");
         steps.Add("Initialize package " + identity + " with the selected SDK.");
         steps.Add("Pack the unsigned sources and verify the inventory and release metadata.");
+
         return Result<ReleasePlan,string>.Success(ReleasePlan("pipelang-production",
             "No credentials for local preparation. Official releases require the authorized publisher.", files, steps));
     }
@@ -84,6 +90,7 @@ public Class PipeLangPublisher {
         var bytes = try File.ReadBytes(directory + "/library.json", 65536, token);
         var limits = new JsonReadLimits { inputBytes = 65536 };
         var library = try LibraryDescriptorJsonCodec.DecodeOwned(bytes, limits, true, token);
+
         if (library.Protocol != "pipelang.source-library.v1" || library.Name != request.name ||
             library.Version != request.version || library.SourceRoot != "src" ||
             library.Sources.Count != request.files.Count)
@@ -93,12 +100,15 @@ public Class PipeLangPublisher {
         foreach (LibrarySource item in library.Sources) {
             if (names.ContainsKey(item.Path) || !Format.Hash(item.Sha256))
                 return Result<void,string>.Failure("pipelang.invalid_inventory");
+
             names.Add(item.Path, item.Sha256);
         }
+
         foreach (string selected in request.files) {
             if (!names.ContainsKey(selected))
                 return Result<void,string>.Failure("pipelang.source_mismatch");
         }
+
         return Result<void,string>.Success();
     }
 
@@ -113,6 +123,7 @@ public Class PipeLangPublisher {
         if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 ||
             process.cleanupError != 0 || process.stdoutTruncated || process.stderrTruncated)
             return Result<void,string>.Failure("pipelang.command_failed " + arguments.At(1));
+
         return Result<void,string>.Success();
     }
 }

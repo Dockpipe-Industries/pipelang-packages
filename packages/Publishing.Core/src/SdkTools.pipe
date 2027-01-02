@@ -14,6 +14,7 @@ public Class SdkTools {
         if (!string.StartsWith(directory, "/") || !string.StartsWith(source, "/") ||
             string.Utf8Length(searchPath) > 8192 || directory == "/" || source == directory)
             return Result<void,string>.Failure("sdk.invalid_workspace");
+
         foreach (string path in Format.Fields(searchPath, ":")) {
             if (!string.StartsWith(path, "/"))
                 return Result<void,string>.Failure("sdk.invalid_search_path");
@@ -22,14 +23,17 @@ public Class SdkTools {
         var system = new SystemProjectFiles();
         string workspace = try system.ResolveDirectory(directory, token);
         string project = try system.ResolveDirectory(source, token);
+
         if (workspace != directory || project != source)
             return Result<void,string>.Failure("sdk.noncanonical_path");
 
         string entries = try Host.Execute("find", [workspace, "-mindepth", "1", "-print", "-quit"], token);
         if (entries != "")
             return Result<void,string>.Failure("sdk.workspace_occupied");
+
         string created = try Host.Execute("mkdir", ["-m", "700", "--", workspace + "/home",
             workspace + "/stage"], token);
+
         return Result<void,string>.Success();
     }
 
@@ -42,10 +46,12 @@ public Class SdkTools {
         foreach (string file in files) {
             string destination = stage;
             var parts = Format.Fields(file, "/");
+
             for (int index = 0; index < parts.Count; index = index + 1) {
                 string segment = parts.At(index);
                 if (!Format.Safe(segment))
                     return Result<void,string>.Failure("sdk.invalid_file");
+
                 destination = destination + "/" + segment;
                 if (index < parts.Count - 1)
                     try system.EnsureDirectory(destination, token);
@@ -54,13 +60,17 @@ public Class SdkTools {
             string input = try system.ResolveDirectory(source + "/" + file, token);
             string kind = try Host.Execute("find", [input, "-maxdepth", "0", "-type", "f",
                 "-size", "+0c", "-size", "-16777217c", "-printf", "%y"], token);
+
             if (kind != "f")
                 return Result<void,string>.Failure("sdk.invalid_input");
+
             string copied = try Host.Execute("cp", ["--no-dereference", "--", input, destination], token);
             string verified = try system.ResolveDirectory(destination, token);
+
             if (verified != destination)
                 return Result<void,string>.Failure("sdk.invalid_copy");
         }
+
         return Result<void,string>.Success();
     }
 
@@ -77,6 +87,7 @@ public Class SdkTools {
         string action = arguments.At(1);
         bool dotnet = tool == "dotnet" && (action == "restore" || action == "pack" || action == "build");
         bool install = (tool == "npm" || tool == "yarn" || tool == "pnpm") && action == "install";
+
         if (!dotnet && !install && !(tool == "npm" && action == "pack"))
             return Result<string,string>.Failure("sdk.invalid_tool");
 
@@ -89,9 +100,11 @@ public Class SdkTools {
             "NPM_CONFIG_OFFLINE=true", "NPM_CONFIG_UPDATE_NOTIFIER=false", "NPM_CONFIG_IGNORE_SCRIPTS=true",
             "YARN_IGNORE_PATH=1", "YARN_DISABLE_SELF_UPDATE_CHECK=true", "YARN_ENABLE_NETWORK=0",
             "PNPM_DISABLE_SELF_UPDATE_CHECK=true", "LC_ALL=C.UTF-8"];
+
         var command = Array<string>.Create(environment.Length + arguments.Length, "");
         for (int index = 0; index < environment.Length; index = index + 1)
             command.Set(index, environment.At(index));
+
         for (int index = 0; index < arguments.Length; index = index + 1)
             command.Set(environment.Length + index, arguments.At(index));
 
@@ -101,6 +114,7 @@ public Class SdkTools {
         if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 ||
             process.cleanupError != 0 || process.stdoutTruncated || process.stderrTruncated)
             return Result<string,string>.Failure("sdk.tool_failed " + tool + " " + action);
+
         return Result<string,string>.Success(process.stdout.DecodeUtf8());
     }
 }

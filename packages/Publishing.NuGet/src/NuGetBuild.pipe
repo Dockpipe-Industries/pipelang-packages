@@ -14,6 +14,7 @@ public Class NuGetBuild {
             "    <TargetFramework>net8.0</TargetFramework>\n" +
             "    <NuGetAudit>false</NuGetAudit>\n" +
             "    <UseSharedCompilation>false</UseSharedCompilation>\n";
+
         if (consumer)
             return header + "    <PackageId>" + name + ".LocalConsumer</PackageId>\n" +
                 "    <AssemblyName>${assemblyName}.LocalConsumer</AssemblyName>\n" +
@@ -38,6 +39,7 @@ public Class NuGetBuild {
         var sdk = Dictionary<string,string>.Empty();
         sdk.Add("version", "8.0.100");
         sdk.Add("rollForward", "latestFeature");
+
         var encoded = try DotNetSelectionJsonCodec.EncodeOwned(DotNetSelection(sdk), 1024, false, token);
         try File.WriteBytesAtomic(root + "/global.json", encoded, 1024, token);
         try Host.Write(root + "/NuGet.Config",
@@ -45,6 +47,7 @@ public Class NuGetBuild {
         try Host.Write(root + "/Directory.Build.props", "<Project/>", token);
         try Host.Write(root + "/Directory.Build.targets", "<Project/>", token);
         try Host.Write(root + "/Directory.Packages.props", "<Project/>", token);
+
         return Result<void,string>.Success();
     }
 
@@ -55,6 +58,7 @@ public Class NuGetBuild {
         CancellationToken token) {
         string selection = try NuGetPublisher.Validate(request, token);
         try SdkTools.Setup(directory, request.source, searchPath, token);
+
         string stage = directory + "/stage";
         string feed = directory + "/feed";
         string client = directory + "/client";
@@ -63,6 +67,7 @@ public Class NuGetBuild {
         string version = request.version;
         string file = name + "." + version + ".nupkg";
         string assemblyName = name;
+
         if (request.scope != "")
             assemblyName = request.scope;
 
@@ -74,6 +79,7 @@ public Class NuGetBuild {
 
         Array<string> restore = ["dotnet", "restore", "--configfile", directory + "/NuGet.Config",
             "--source", feed];
+
         string restored = try SdkTools.Run(stage, searchPath, home, restore, token);
         string packed = try SdkTools.Run(stage, searchPath, home,
             ["dotnet", "pack", "--no-restore", "-c", "Release", "-o", feed], token);
@@ -81,6 +87,7 @@ public Class NuGetBuild {
         string archive = feed + "/" + file;
         string assembly = "lib/net8.0/" + assemblyName + ".dll";
         string metadata = try Host.Execute("unzip", ["-p", archive, name + ".nuspec"], token);
+
         if (string.Utf8IndexOf(metadata, "<id>" + name + "</id>", 0) < 0 ||
             string.Utf8IndexOf(metadata, "<version>" + version + "</version>", 0) < 0)
             return Result<string,string>.Failure("nuget.wrong_identity");
@@ -89,8 +96,10 @@ public Class NuGetBuild {
         string installed = try SdkTools.Run(client, searchPath, home, restore, token);
         string built = try SdkTools.Run(client, searchPath, home,
             ["dotnet", "build", "--no-restore", "-c", "Release"], token);
+
         string compared = try Host.Execute("cmp", ["--", directory + "/" + assembly,
             client + "/bin/Release/net8.0/" + assemblyName + ".dll"], token);
+
         string promoted = try Host.Execute("mv", ["-T", "--", archive, directory + "/" + file], token);
         return Result<string,string>.Success(file);
     }

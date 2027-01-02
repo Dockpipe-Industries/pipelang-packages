@@ -13,9 +13,11 @@ public Class Entry {
         var files = List<string>.Empty();
         files.Add("testpipe.py");
         files.Add("testpipe_native.py");
+
         var request = ReleaseRequest(1, "pypi", "create", "testpipe", "0.1.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "Report test results through TestPipe.",
             "Apache-2.0", "/fixture", "", "", "", "", files);
+
         var plan = try PyPIPublisher.Prepare(request, token);
         if (plan.files.Count != 2 || plan.files.At(1).path != "setup.cfg" ||
             string.Utf8IndexOf(plan.files.At(1).content, "    testpipe\n    testpipe_native\n", 0) < 0)
@@ -23,15 +25,20 @@ public Class Entry {
 
         request.action = "update";
         request.previous = "0.1.0";
+
         if (!PyPIPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("permitted a version overwrite");
+
         request.previous = "0.0.9";
         string description = request.description;
         request.description = "Untrusted\n[options]";
+
         if (!PyPIPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("accepted configuration delimiter");
+
         request.description = description;
         var update = try PyPIPublisher.Prepare(request, token);
+
         if (args.Count == 0)
             return Result<void,string>.Success();
         if (args.Count != 3)
@@ -39,8 +46,10 @@ public Class Entry {
 
         request.source = args.At(0);
         string archive = try PyPIPublisher.Build(request, args.At(1), args.At(2), token);
+
         if (archive != "testpipe-0.1.0-py3-none-any.whl")
             return Result<void,string>.Failure("wrong wheel filename");
+
         return Result<void,string>.Success();
     }
 }

@@ -15,12 +15,14 @@ public Class Readiness {
         var findings = List<string>.Empty();
         if (policy.identity != identity || policy.ecosystem != ecosystem)
             findings.Add("The candidate identity differs from the recorded registry target.");
+
         if (policy.pattern != "") {
             int size = string.Utf8Length(policy.pattern);
             if (size < 2 || string.ByteAtOr(policy.pattern, size - 1, -1) != 42 ||
                 !string.StartsWith(identity, string.Utf8Slice(policy.pattern, 0, size - 1)))
                 findings.Add("The candidate is outside the configured publisher name pattern.");
         }
+
         if (policy.status != "active")
             findings.Add("Publisher status is " + policy.status + ". Confirm onboarding before release.");
         if (policy.repository != "" && repository != "" && policy.repository != repository)
@@ -35,22 +37,29 @@ public Class Readiness {
             findings.Add("The package repository field is missing or differs from the intended source repository.");
         if (policy.requirement != "")
             findings.Add(policy.requirement);
+
         return PublisherAssessment(policy, findings, false);
     }
 
     /// <summary>Audit a bounded list of pending, proposed and active identities without a toolchain.</summary>
-    public static Result<void,string> Audit(ByteBuffer bytes, string bundle, CancellationToken token) {
+    public static Result<void,string> Audit(ByteBuffer bytes,
+        string bundle,
+        CancellationToken token) {
         var inventory = try PublisherInventoryJsonCodec.DecodeOwned(bytes, new JsonReadLimits { inputBytes = 262144 }, true, token);
         if (inventory.schema != 1 || inventory.policies.Count < 1 || inventory.policies.Count > 64)
             return Result<void,string>.Failure("publishing.invalid_inventory");
+
         var assessments = List<PublisherAssessment>.Empty();
         foreach (PublisherPolicy policy in inventory.policies) {
             if (policy.identity == "" || policy.ecosystem == "" || policy.status == "")
                 return Result<void,string>.Failure("publishing.incomplete_policy");
+
             assessments.Add(Assess(policy, policy.ecosystem, policy.identity, "", false, true));
         }
+
         var report = PublisherAudit(1, assessments, false);
         var output = try PublisherAuditJsonCodec.EncodeOwned(report, 524288, false, token);
+
         return File.WriteBytesAtomic(bundle + "/registry-review.json", output, 524288, token);
     }
 }

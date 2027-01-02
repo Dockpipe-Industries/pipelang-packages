@@ -12,9 +12,11 @@ public Class Entry {
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         var files = List<string>.Empty();
         files.Add("testpipe.R");
+
         var request = ReleaseRequest(1, "cran", "create", "testpipe", "0.1.0", "",
             "https://github.com/Dockpipe-Industries/testpipe", "Collect test results and evidence with the TestPipe SDK.",
             "Apache-2.0", "/fixture", "", "", "", "testpipe_report", files);
+
         var plan = try CRANPublisher.Prepare(request, token);
         if (plan.files.Count != 3 || plan.files.At(1).content != "export(testpipe_report)\n" ||
             plan.files.At(2).path != "man/testpipe_report.Rd")
@@ -22,21 +24,28 @@ public Class Entry {
 
         request.action = "update";
         request.previous = request.version;
+
         if (!CRANPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("accepted an immutable version");
+
         request.previous = "0.0.9";
         var update = try CRANPublisher.Prepare(request, token);
         string description = request.description;
         request.description = "Candidate\nImports: unreviewed";
+
         if (!CRANPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("accepted a second DCF field");
+
         request.description = description;
         request.scope = "function";
+
         if (!CRANPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("reserved R export accepted");
+
         request.scope = "report)\nexport(other";
         if (!CRANPublisher.Prepare(request, token).IsFailure)
             return Result<void,string>.Failure("accepted a second export");
+
         request.scope = "testpipe_report";
         if (args.Count == 0)
             return Result<void,string>.Success();
@@ -45,8 +54,10 @@ public Class Entry {
 
         request.source = args.At(0);
         string archive = try CRANPublisher.Build(request, args.At(1), args.At(2), token);
+
         if (archive != "testpipe_0.1.0.tar.gz")
             return Result<void,string>.Failure("unexpected R package filename");
+
         return Result<void,string>.Success();
     }
 }
