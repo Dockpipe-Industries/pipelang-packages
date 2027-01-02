@@ -24,10 +24,12 @@ public Class RateCases {
         var invalid = Rates.Estimate(BinaryRate(2, 1));
         var unknown = Rates.Estimate(BinaryRate(0, 0));
         var overflow = Rates.Merge(BinaryRate(0, 200000), BinaryRate(0, 1));
+
         if (estimate != 6000 || !FailedWith<int>(invalid, "learning.unobserved_category") ||
             !FailedWith<int>(unknown, "learning.unobserved_category") ||
             !FailedWith<BinaryRate>(overflow, "learning.invalid_counts"))
             return Result<void,string>.Failure("learning.rate_test");
+
         return Result<void,string>.Success();
     }
 }
