@@ -25,12 +25,11 @@ public Class Entry {
         Array<string> args,
         string bundle,
         CancellationToken token) {
-        var limits = new JsonReadLimits { inputBytes = 262144 };
-        var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes, limits, true, token);
-        if (document.action != args.At(0) || document.ecosystem != args.At(1))
+        var request = try ReleaseWire.Read(bytes, token);
+        if (ReleaseWire.ActionName(request.action) != args.At(0) ||
+            ReleaseWire.EcosystemName(request.ecosystem) != args.At(1))
             return Result<void,string>.Failure("publishing.workflow_mismatch");
 
-        var request = try ReleaseWire.Decode(document);
         request.source = try Select(args.At(2), request.source, token);
         var plan = try Registry.Prepare(request, token);
         var review = ReviewPolicy.Review(request, plan, token);

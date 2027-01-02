@@ -12,9 +12,7 @@ public Class Entry {
     public static Result<void,string> Main(Array<string> args, CancellationToken token) {
         if (args.Length == 3) {
             var bytes = try File.ReadBytes(args.At(0), 262144, token);
-            var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes,
-                new JsonReadLimits { inputBytes = 262144 }, true, token);
-            var input = try ReleaseWire.Decode(document);
+            var input = try ReleaseWire.Read(bytes, token);
 
             string archive = try NuGetPublisher.Build(input, args.At(1), args.At(2), token);
             if (archive != input.name + "." + input.version + ".nupkg")

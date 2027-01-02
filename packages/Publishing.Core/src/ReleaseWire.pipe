@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 module Publishing.Core;
 
+import PipeLang.Json;
+
 /// <summary>Convert the public schema spellings at the release document boundary.</summary>
 public Class ReleaseWire {
     /// <summary>Decode one case-sensitive ecosystem identifier.</summary>
@@ -113,6 +115,14 @@ public Class ReleaseWire {
             case ReleaseAction.Update:
                 return "update";
         }
+    }
+
+    /// <summary>Read a bounded schema 1 request without importing registry codec names into callers.</summary>
+    public static Result<ReleaseRequest,string> Read(ByteBuffer bytes, CancellationToken token) {
+        var limits = new JsonReadLimits { inputBytes = 262144 };
+        var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes, limits, true, token);
+
+        return Decode(document);
     }
 
     /// <summary>Bind a decoded document to its domain types.</summary>

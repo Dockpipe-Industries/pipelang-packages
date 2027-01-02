@@ -12,9 +12,7 @@ public Class Entry {
     public static Result<void,string> Main(Array<string> args, CancellationToken token) {
         if (args.Length == 3 || args.Length == 4) {
             var bytes = try File.ReadBytes(args.At(0), 262144, token);
-            var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes,
-                new JsonReadLimits { inputBytes = 262144 }, true, token);
-            var input = try ReleaseWire.Decode(document);
+            var input = try ReleaseWire.Read(bytes, token);
 
             bool privatePackage = try NpmPublisher.IsPrivate(input, token);
             string archive = "";
